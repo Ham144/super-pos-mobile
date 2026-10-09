@@ -35,15 +35,23 @@ const EndOfDayBySkuView = ({ formatCurrency, storeName, selectedDate }) => {
     isLoading,
     isError,
   } = useQuery({
-    queryKey: ["endOfDayBySku", selectedDate, outlet?.kodeOutlet],
+    queryKey: [
+      "endOfDayBySku",
+      selectedDate?.toISOString?.() || selectedDate,
+      outlet?._id,
+      outlet?.kodeOutlet,
+      outlet?.mode,
+    ],
     queryFn: () =>
       endOfDayBySku({
-        startDate: getStartDate(selectedDate),
-        endDate: getEndDate(selectedDate),
+        startDate: getStartDate(selectedDate).toISOString(),
+        endDate: getEndDate(selectedDate).toISOString(),
         transactionStatus: "success",
         outlet: outlet?.kodeOutlet,
+        outletId: outlet?._id,
       }),
-    enabled: !!outlet?.kodeOutlet,
+    enabled: Boolean(outlet?._id || outlet?.kodeOutlet),
+    staleTime: 0,
   });
 
   const skuRankings = endOfDayBySkuData?.data?.skuRank || [];

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getisOnline, getOuletByUserId } from "../api";
+import { getisOnline, getOuletByUserId, getUserInfo } from "../api";
 import { syncronizeOfflineMode } from "../api/synchronize";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert, Platform, ToastAndroid } from "react-native";
@@ -14,6 +14,7 @@ import {
 import useAccount from "./useAccount";
 import { filterVisibleInventories } from "../utils/inventoryFilters";
 import {
+  applyServerSession,
   filterBillsForOutlet,
   getLocalOutletMode,
 } from "../utils/reconcileOutletSession";
@@ -470,6 +471,25 @@ export const useOnlineSync = () => {
 
   const checkAutoSync = async () => {
     try {
+      // Reconcile outlet/mode dari server dulu (stateless→offline sering miss di UI)
+      if (isOnline) {
+        try {
+          const payload = await getUserInfo();
+          if (
+            payload?.outlet ||
+            payload?.userInfo?.currentOutlet
+          ) {
+            const result = await applyServerSession(payload);
+            if (result?.needsResync) {
+              await handleSinkronisasi();
+              return;
+            }
+          }
+        } catch (e) {
+          console.warn("Reconcile outlet sebelum auto-sync gagal:", e);
+        }
+      }
+
       const mode = await getLocalOutletMode();
       // Stateless never uses sync-offline-mode dump loop
       if (mode === "stateless") {

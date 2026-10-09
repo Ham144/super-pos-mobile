@@ -11,22 +11,35 @@ export const getOutletId = (outlet) => {
 };
 
 /**
- * Bill lokal: _id = `${kodeOutlet}-${user}-${timestamp}`, kodeInvoice diawali kodeOutlet.
- * Pakai prefix `_id` + `-` agar kode pendek tidak nabrak (PR vs PRJ_JKT).
+ * Bill lokal: _id = `${kodeOutlet}-${user}-${timestamp}`.
+ * Bill Mongo: `_id` ObjectId + field `outlet` (ObjectId) — wajib cocokkan outletId,
+ * jangan andalkan prefix kodeInvoice (hanya 2 char dari kodeOutlet).
  */
-export const billBelongsToOutlet = (bill, kodeOutlet) => {
-  if (!bill || !kodeOutlet) return false;
-  const kode = String(kodeOutlet);
+export const billBelongsToOutlet = (bill, kodeOutlet, outletId = null) => {
+  if (!bill) return false;
+  if (!kodeOutlet && !outletId) return true;
+
+  const kode = String(kodeOutlet || "");
   const id = String(bill._id || "");
-  if (id.startsWith(`${kode}-`)) return true;
-  if (bill.kodeOutlet === kode || bill.outlet?.kodeOutlet === kode) return true;
+  if (kode && id.startsWith(`${kode}-`)) return true;
+  if (kode && (bill.kodeOutlet === kode || bill.outlet?.kodeOutlet === kode)) {
+    return true;
+  }
+
+  const billOutletId = String(bill.outlet?._id || bill.outlet || "");
+  if (outletId && billOutletId && billOutletId === String(outletId)) {
+    return true;
+  }
+
   return false;
 };
 
-export const filterBillsForOutlet = (bills, kodeOutlet) => {
+export const filterBillsForOutlet = (bills, kodeOutlet, outletId = null) => {
   if (!Array.isArray(bills)) return [];
-  if (!kodeOutlet) return bills;
-  return bills.filter((bill) => billBelongsToOutlet(bill, kodeOutlet));
+  if (!kodeOutlet && !outletId) return bills;
+  return bills.filter((bill) =>
+    billBelongsToOutlet(bill, kodeOutlet, outletId),
+  );
 };
 
 /** Buang bill outlet lain dari AsyncStorage (sisa soft-reset / merge sync). */
@@ -149,14 +162,19 @@ export const applyServerSession = async (payload) => {
   const serverId = getOutletId(serverOutlet);
   const localId = getOutletId(localOutlet);
   const outletChanged = Boolean(serverId && localId && serverId !== localId);
+  const localMode = localOutlet?.mode || null;
   const mode = serverOutlet?.mode || null;
+  const modeChanged = Boolean(localMode && mode && localMode !== mode);
+  // Ganti outlet ATAU ganti mode (mis. stateless → offline) harus refresh sesi lokal
+  const sessionChanged = outletChanged || modeChanged;
 
   const outletToStore =
     typeof serverOutlet === "object"
       ? { ...serverOutlet }
       : { _id: serverOutlet };
 
-  if (outletChanged) {
+  // Offline butuh dump katalog lokal. Stateless → offline (mode saja) juga harus reset.
+  if (outletChanged || (modeChanged && mode === "offline")) {
     await resetOutletScopedLocalData();
   } else if (mode === "stateless") {
     // Stateless: jangan biarkan dump inventori offline tersisa di device
@@ -171,26 +189,37 @@ export const applyServerSession = async (payload) => {
   await AsyncStorage.setItem("outlet", JSON.stringify(outletToStore));
   await useOutlet.getState().setOutlet(outletToStore);
 
-  if (outletChanged) {
+  if (sessionChanged) {
     const label =
       outletToStore.namaOutlet || outletToStore.kodeOutlet || serverId;
-    if (mode === "stateless") {
+    if (outletChanged) {
+      if (mode === "stateless") {
+        notify(
+          "Outlet diganti",
+          `Sekarang: "${label}" (stateless). Data outlet lama dibuang — katalog diambil live.`,
+        );
+      } else {
+        notify(
+          "Outlet diganti",
+          `Sekarang: "${label}" (offline). Data outlet lama dibuang — sync ulang katalog.`,
+        );
+      }
+    } else if (modeChanged) {
       notify(
-        "Outlet diganti",
-        `Sekarang: "${label}" (stateless). Data outlet lama dibuang — katalog diambil live.`,
-      );
-    } else {
-      notify(
-        "Outlet diganti",
-        `Sekarang: "${label}" (offline). Data outlet lama dibuang — sync ulang katalog.`,
+        "Mode outlet diganti",
+        mode === "offline"
+          ? `Mode "${label}" sekarang offline — sync ulang katalog.`
+          : `Mode "${label}" sekarang stateless — katalog diambil live.`,
       );
     }
   }
 
   return {
     ok: true,
-    changed: outletChanged,
-    needsResync: outletChanged && mode === "offline",
+    changed: sessionChanged,
+    outletChanged,
+    modeChanged,
+    needsResync: sessionChanged && mode === "offline",
     userInfo: normalizedUser,
     outlet: outletToStore,
     mode,

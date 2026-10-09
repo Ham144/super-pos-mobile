@@ -336,22 +336,39 @@ const seedPaymentMethods = async () => {
   }
 };
 
+/**
+ * Migrasi one-shot (seed saja): key Midtrans lama di dokumen SystemConfig → outlet kosong.
+ * Runtime tidak fallback ke .env — isi key di Outlet atau jalankan seed migrasi ini.
+ */
+const migrateMidtransKeysToOutlets = async (outlets = []) => {
+  const doc = await SystemConfig.findById("global").lean();
+  const clientKey = String(doc?.PAYMENT_MIDTRANS_CLIENT_KEY || "").trim();
+  const serverKey = String(doc?.PAYMENT_MIDTRANS_SERVER_KEY || "").trim();
+  if (!clientKey || !serverKey) return 0;
+
+  const isProduction =
+    Boolean(doc?.MIDTRANS_IS_PRODUCTION) || !serverKey.startsWith("SB-");
+
+  let n = 0;
+  for (const outlet of outlets) {
+    if (outlet.midtransServerKey && outlet.midtransClientKey) continue;
+    await Outlet.findByIdAndUpdate(outlet._id, {
+      $set: {
+        midtransClientKey: clientKey,
+        midtransServerKey: serverKey,
+        midtransIsProduction: isProduction,
+      },
+    });
+    n += 1;
+  }
+  return n;
+};
+
 const seedSystemConfigFromEnv = async () => {
   const config = {};
 
-  if (process.env.EMAIL_HOST) config.EMAIL_HOST = process.env.EMAIL_HOST;
-  if (process.env.EMAIL_PORT)
-    config.EMAIL_PORT = Number(process.env.EMAIL_PORT);
-  if (process.env.EMAIL_SECURE) {
-    config.EMAIL_SECURE = ["true", "1"].includes(
-      process.env.EMAIL_SECURE.toLowerCase(),
-    );
-  }
-  if (process.env.EMAIL_USER) config.EMAIL_USER = process.env.EMAIL_USER;
-  if (process.env.EMAIL_PASS) config.EMAIL_PASS = process.env.EMAIL_PASS;
-  if (process.env.EMAIL_SERVICE) {
-    config.EMAIL_SERVICE = process.env.EMAIL_SERVICE;
-  }
+  // EMAIL_* dihapus dari SystemConfig — notifikasi pakai WhatsApp.
+  // Midtrans key sekarang di Outlet (bukan global).
   if (process.env.AD_HOST) config.AD_HOST = process.env.AD_HOST;
   if (process.env.AD_PORT) config.AD_PORT = Number(process.env.AD_PORT);
   if (process.env.AD_DOMAIN) config.AD_DOMAIN = process.env.AD_DOMAIN;
@@ -538,6 +555,7 @@ const seed = async () => {
   }
 
   const systemConfig = await seedSystemConfigFromEnv();
+  const midtransMigrated = await migrateMidtransKeysToOutlets(outlets);
   const soapSeededCount = await seedSoapNavForOutlets(outlets);
   const eprSeededCount = await seedExternalProductReferences(outlets);
   const printerSeededCount = await seedPrinter();
@@ -563,6 +581,9 @@ const seed = async () => {
       "- WHATSAPP_API_KEY: kosong (set WHATSAPP_API_KEY atau FONNTE_TOKEN di .env)",
     );
   }
+  console.log(
+    `- Midtrans → outlet: ${midtransMigrated > 0 ? `${midtransMigrated} outlet diisi` : "dilewati / sudah terisi"}`,
+  );
   console.log(
     `- Konfigurasi SOAP NAV: ${soapSeededCount > 0 ? `${soapSeededCount} outlet` : "dilewati"}`,
   );

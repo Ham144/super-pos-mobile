@@ -30,6 +30,7 @@ export const BillHeader = ({
   customerEmail,
   spg,
   customerName,
+  customerPhone,
   paymentMethod,
   setIsShowPaymentMethodModal,
   lastSyncTime,
@@ -59,6 +60,7 @@ export const BillHeader = ({
       setDataToShow({
         customerEmail: customerEmail || "",
         customerName: customerName || "",
+        customerPhone: customerPhone || "",
         paymentMethod: paymentMethod || "",
         spg: spg?.name || spgData?.name || "",
       });
@@ -67,24 +69,33 @@ export const BillHeader = ({
     const getOutletData = async () => {
       try {
         const outletRaw = await AsyncStorage.getItem("outlet");
+        if (!outletRaw) return;
         const parsedOutlet = JSON.parse(outletRaw);
-        setOutlet(parsedOutlet);
+        // Refresh bila store kosong ATAU mode/id beda dari AsyncStorage
+        // (ganti stateless→offline sering update storage dulu sebelum UI re-render)
+        if (
+          !outlet ||
+          outlet?._id !== parsedOutlet?._id ||
+          outlet?.mode !== parsedOutlet?.mode
+        ) {
+          setOutlet(parsedOutlet);
+        }
       } catch (error) {
         console.error("Error getting outlet name:", error);
       }
     };
 
-    if (!outlet) {
-      getOutletData();
-    }
+    getOutletData();
     fillingDataToShow();
   }, [
     lastSyncTime,
     customerEmail,
+    customerPhone,
     spg,
     customerName,
     paymentMethod,
     outlet?._id,
+    outlet?.mode,
   ]);
 
   const openCustomerModal = (title) => {
@@ -211,7 +222,7 @@ export const BillHeader = ({
 
       <View className="flex flex-row h-7 mt-1">
         <ScrollView horizontal={true} className="gap-x-3 mb-1">
-          {dataToShow?.customerEmail ? (
+          {dataToShow?.customerPhone ? (
             <TouchableOpacity
               disabled={done}
               onPress={() => openCustomerModal("Ganti Pelanggan")}
@@ -223,7 +234,7 @@ export const BillHeader = ({
                 className={`text-xs ${done ? "text-emerald-800" : "text-blue-950"}`}
                 style={{ fontFamily: "gilroyRegular" }}
               >
-                customer Email: {dataToShow?.customerEmail}
+                Telp: {dataToShow?.customerPhone}
               </Text>
             </TouchableOpacity>
           ) : null}

@@ -17,6 +17,24 @@ import { useCurrentBill, useOutlet } from "../store";
 import {
   filterBillsForOutlet,
 } from "../utils/reconcileOutletSession";
+import { syncDiscountApprovalStatus } from "../utils/syncDiscountApprovalStatus";
+import {
+  hydrateStatelessBillsFromServer,
+  isBillSyncedToDb,
+} from "../utils/statelessBills";
+
+const discountStatusLabel = (status) => {
+  switch (status) {
+    case "pending":
+      return { text: "Menunggu", color: "#C2410C", bg: "#FFEDD5" };
+    case "approved":
+      return { text: "Approved", color: "#15803D", bg: "#DCFCE7" };
+    case "rejected":
+      return { text: "Ditolak", color: "#B91C1C", bg: "#FEE2E2" };
+    default:
+      return { text: "-", color: "#6B7280", bg: "#F3F4F6" };
+  }
+};
 
 const BillHistoryModal = ({
   allBillTersimpan,
@@ -28,11 +46,14 @@ const BillHistoryModal = ({
   const [allBillTersimpanState, setAllBillTersimpanState] = useState();
   const [searchQuery, setSearchQuery] = useState("");
   const [kwitansiTertunda, setKwitansiTertunda] = useState([]);
+  const [syncingDiscount, setSyncingDiscount] = useState(false);
 
   //zustand
   const clearSale = useCurrentBill((state) => state.clearSale);
   const { outlet } = useOutlet();
   const kodeOutlet = outlet?.kodeOutlet;
+  const outletId = outlet?._id;
+  const isStateless = outlet?.mode === "stateless";
 
   const handleDeleteBillOffline = async (_id) => {
     try {
@@ -52,7 +73,11 @@ const BillHistoryModal = ({
 
       await AsyncStorage.setItem("bills", JSON.stringify(updatedBills));
 
-      const scopedBills = filterBillsForOutlet(updatedBills || [], kodeOutlet);
+      const scopedBills = filterBillsForOutlet(
+        updatedBills || [],
+        kodeOutlet,
+        outletId,
+      );
       const sortedBills = [...scopedBills].sort((a, b) => {
         if (a.createdAt && b.createdAt) {
           return new Date(b.createdAt) - new Date(a.createdAt);
@@ -88,7 +113,7 @@ const BillHistoryModal = ({
 
   useEffect(() => {
     setAllBillTersimpanState(
-      filterBillsForOutlet(allBillTersimpan || [], kodeOutlet)
+      filterBillsForOutlet(allBillTersimpan || [], kodeOutlet, outletId)
     );
 
     const fetchingSpgFromOffline = async () => {
@@ -125,7 +150,8 @@ const BillHistoryModal = ({
           const parsedData = JSON.parse(billsData);
           const pendingReceipts = filterBillsForOutlet(
             parsedData,
-            kodeOutlet
+            kodeOutlet,
+            outletId,
           ).filter(
             (bill) =>
               bill.done === true &&
@@ -144,7 +170,60 @@ const BillHistoryModal = ({
 
     fetchingSpgFromOffline();
     fetchKwitansiTertunda();
-  }, [allBillTersimpan, kodeOutlet]);
+
+    // Stateless: hydrate dari Mongo (setelah login bills lokal kosong) + status diskon
+    const refreshStatelessBills = async () => {
+      if (!isStateless || !isShowBillTersimpan) return;
+      try {
+        setSyncingDiscount(true);
+        let workingBills = await hydrateStatelessBillsFromServer({
+          kodeOutlet,
+          outletId,
+        });
+
+        const ids = (workingBills || [])
+          .filter((b) => !b.done && !b.isVoid && !b.isDeleted)
+          .map((b) => b._id);
+        if (ids.length) {
+          const { updatedBills, changed } =
+            await syncDiscountApprovalStatus(ids);
+          if (updatedBills) {
+            workingBills = filterBillsForOutlet(
+              updatedBills,
+              kodeOutlet,
+              outletId,
+            );
+          }
+          if (changed?.length && Platform.OS === "android") {
+            const approvedN = changed.filter((c) => c.to === "approved").length;
+            if (approvedN > 0) {
+              ToastAndroid.show(
+                `${approvedN} bill disetujui — buka bill lalu Cetak Bill lagi`,
+                ToastAndroid.LONG,
+              );
+            }
+          }
+        }
+
+        setAllBillTersimpanState(
+          [...(workingBills || [])].sort((a, b) => {
+            if (a.createdAt && b.createdAt) {
+              return new Date(b.createdAt) - new Date(a.createdAt);
+            }
+            return 0;
+          }),
+        );
+      } catch (error) {
+        console.warn(
+          "Gagal hydrate/sync bill stateless:",
+          error?.message || error,
+        );
+      } finally {
+        setSyncingDiscount(false);
+      }
+    };
+    refreshStatelessBills();
+  }, [allBillTersimpan, kodeOutlet, outletId, isStateless, isShowBillTersimpan]);
 
   // Filter bill berdasarkan query pencarian
   const filteredBillTersimpan = allBillTersimpanState
@@ -335,8 +414,8 @@ const BillHistoryModal = ({
                   "Item",
                   "Sales",
                   "SPG",
-                  "Ext doc",
                   "Total",
+                  ...(isStateless ? ["Diskon"] : []),
                   "Printed Billing",
                   "Paid(done)",
                   "Sync",
@@ -450,19 +529,45 @@ const BillHistoryModal = ({
                             fontFamily: "gilroyRegular",
                           }}
                         >
-                          {bill._id}
-                        </Text>
-                        <Text
-                          style={{
-                            flex: 1,
-                            textAlign: "center",
-                            fontFamily: "gilroyRegular",
-                          }}
-                        >
                           {bill.total?.$numberDecimal
                             ? bill?.total?.$numberDecimal
                             : bill.total}
                         </Text>
+                        {isStateless && (
+                          <View
+                            style={{
+                              flex: 1,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            {(() => {
+                              const badge = discountStatusLabel(
+                                bill.discountApprovalStatus,
+                              );
+                              return (
+                                <Text
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: "700",
+                                    color: badge.color,
+                                    backgroundColor: badge.bg,
+                                    paddingHorizontal: 6,
+                                    paddingVertical: 2,
+                                    borderRadius: 6,
+                                    overflow: "hidden",
+                                    fontFamily: "gilroyBold",
+                                  }}
+                                >
+                                  {syncingDiscount &&
+                                  bill.discountApprovalStatus === "pending"
+                                    ? "…"
+                                    : badge.text}
+                                </Text>
+                              );
+                            })()}
+                          </View>
+                        )}
                         <Text
                           style={{
                             flex: 1,
@@ -496,7 +601,7 @@ const BillHistoryModal = ({
                             fontFamily: "gilroyRegular",
                           }}
                         >
-                          {bill?.sync ? (
+                          {isBillSyncedToDb(bill, isStateless) ? (
                             <CheckCheck size={20} color={"green"} />
                           ) : (
                             <Info size={20} color={"grey"} />

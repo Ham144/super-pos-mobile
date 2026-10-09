@@ -226,12 +226,24 @@ const authenticateLdapCredentials = async (usernameRaw, password) => {
       throw error;
     }
 
+    const description = String(
+      getLdapAttribute(userLDAP, "description") || "",
+    ).trim();
+
+    // description AD wajib — jangan fallback ke officeName (bikin login lolos + sesi aneh)
+    if (!description) {
+      const error = new Error(
+        "Description LDAP kosong di Active Directory. Isi atribut description pada user AD.",
+      );
+      error.statusCode = 400;
+      throw error;
+    }
+
     return {
       username: getLdapAttribute(userLDAP, "sAMAccountName") || username,
-      description:
-        getLdapAttribute(userLDAP, "description") ||
-        getLdapAttribute(userLDAP, "physicalDeliveryOfficeName") ||
-        "",
+      description,
+      officeName:
+        getLdapAttribute(userLDAP, "physicalDeliveryOfficeName") || "",
       displayName: getLdapAttribute(userLDAP, "displayName") || "",
       mail: getLdapAttribute(userLDAP, "mail") || "",
       telephoneNumber: getLdapAttribute(userLDAP, "telephoneNumber") || "",
@@ -239,12 +251,14 @@ const authenticateLdapCredentials = async (usernameRaw, password) => {
       fqdn: baseDnToFqdn(baseDN),
     };
   } catch (error) {
+    if (error?.statusCode) throw error;
 
     const ldapError = new Error(
       "Gagal menghubungkan kredensial user ke LDAP, mungkin kesalahan username/password atau konfigurasi AD.",
     );
     ldapError.statusCode = 400;
     ldapError.details = error?.name || error?.message || String(error);
+    throw ldapError;
   } finally {
     await client.unbind().catch(() => {});
     if (typeof client.destroy === "function") {
@@ -368,12 +382,13 @@ router.post("/ldapMobile", async (req, res) => {
 
   try {
     const userLDAP = await authenticateLdapCredentials(usernameRaw, password);
-    if (!userLDAP?.username || !userLDAP?.description) {
-      return res.status(400).json({ message: "Username atau description tidak ditemukan" });
+    if (!userLDAP?.username) {
+      return res.status(400).json({ message: "Username LDAP tidak ditemukan" });
     }
+    // description sudah di-validasi di authenticateLdapCredentials
     const userDB = await getOrCreateLdapUser(
-      userLDAP?.username,
-      userLDAP?.description,
+      userLDAP.username,
+      userLDAP.description,
     );
 
     if (userDB?.isDisabled === true) {
@@ -657,6 +672,14 @@ router.get("/getUserInfo", async (req, res) => {
       "currentOutlet",
       "_id kodeOutlet namaOutlet mode",
     );
+
+    if (!userDB.currentOutlet) {
+      return res.status(403).json({
+        message:
+          "Akun belum terhubung ke outlet. Assign user ke kasirList outlet dulu.",
+        code: "OUTLET_REQUIRED",
+      });
+    }
 
     return res.json({
       userInfo: userDB,

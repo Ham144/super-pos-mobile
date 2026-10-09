@@ -25,6 +25,11 @@ export const createStatelessBillService = ({
   notifyPaymentWhatsapp,
   /** Optional: (methodName) => boolean — Midtrans defer NAV ship sampai lunas */
   isMidtransPaymentMethod,
+  /**
+   * Optional: live NAV stock before ship.
+   * ({ outletId, skus }) => { quantityBySku: Record<string, number> }
+   */
+  checkNavStock,
 }) => {
   const assertStatelessOutlet = async (outletId) => {
     const outlet = await findOutlet(outletId);
@@ -69,9 +74,24 @@ export const createStatelessBillService = ({
 
     const inventories = await findInventoriesBySkus(outletId, skus);
     const map = {};
+    // Decimal128 dari Mongo: Number(decimal) → NaN; wajib via toString / $numberDecimal
+    const priceNum = (v) => {
+      if (v == null || v === "") return NaN;
+      if (typeof v === "number") return v;
+      if (typeof v === "object") {
+        if (v.$numberDecimal != null) return Number(v.$numberDecimal);
+        if (typeof v.toString === "function") {
+          return Number(String(v.toString()).replace(/[^\d.-]/g, ""));
+        }
+      }
+      return Number(String(v).replace(/[^\d.-]/g, ""));
+    };
     for (const inv of inventories || []) {
-      if (inv?.sku != null) {
-        map[inv.sku] = Number(inv.RpHargaLowest);
+      if (inv?.sku == null) continue;
+      const web = priceNum(inv.RpHargaLowest);
+      if (Number.isFinite(web) && web > 0) {
+        map[inv.sku] = web;
+        map[normSku(inv.sku)] = web;
       }
     }
     return map;
@@ -159,19 +179,6 @@ export const createStatelessBillService = ({
       err.statusCode = 400;
       throw err;
     }
-    // isPrintedCustomerBilling di-reset false oleh editOrRemoveLines setelah undo
-    if (
-      (existing?.navShipmentNo || existing?.navShipReturnValue) &&
-      existing?.isPrintedCustomerBilling
-    ) {
-      return {
-        action: "already_shipped",
-        message:
-          "Bill sudah ter-ship ke NAV dan belum di-undo; SalesOrderAutoPostingShip tidak dikirim ulang.",
-        invoice: existing,
-        soap: null,
-      };
-    }
 
     const webPriceBySku = await buildWebPriceMap(outletId, bill.currentBill);
     const customerId = await resolveCustomerId(bill);
@@ -193,7 +200,9 @@ export const createStatelessBillService = ({
           .filter((line) =>
             lineNeedsDiscountApproval(
               line,
-              webPriceBySku[line.sku] ?? line.RpHargaLowest,
+              webPriceBySku[line.sku] ??
+                webPriceBySku[normSku(line.sku)] ??
+                line.RpHargaLowest,
               normalized.diskon,
             ),
           )
@@ -205,54 +214,43 @@ export const createStatelessBillService = ({
             );
           }));
 
-    if (needsApproval && !approvalStillValid) {
-      const saved = await upsertInvoice({
-        ...normalized,
-        ...(existing || {}),
-        ...normalized,
-        discountApprovalStatus: DISCOUNT_APPROVAL_STATUS.PENDING,
-        warehouseReady: false,
-        isPrintedCustomerBilling: false,
-        done: false,
-      });
-
-      return {
-        action: "pending_discount_approval",
-        message:
-          "Diskon membuat harga retail di bawah harga web. Bill disimpan menunggu konfirmasi approve discount (SOAP tidak dijalankan).",
-        invoice: saved,
-        soap: null,
-      };
-    }
-
-    // Midtrans: cetak bill hanya simpan + print lokal; SalesOrderAutoPostingShip
-    // jalan setelah Midtrans PAID (forceShip dari postNavInvoiceAfterGatewayPaid).
-    const methodName = bill.paymentMethod || existing?.paymentMethod;
-    const deferNavShip =
-      !forceShip &&
-      typeof isMidtransPaymentMethod === "function" &&
-      (await isMidtransPaymentMethod(methodName));
-    if (deferNavShip) {
-      const saved = await upsertInvoice({
-        ...(existing || {}),
-        ...normalized,
-        discountApprovalStatus: needsApproval
+    // Diskon di bawah web: tetap ship + cetak. Bayar dikunci sampai admin approve.
+    const nextDiscountStatus =
+      needsApproval && !approvalStillValid
+        ? DISCOUNT_APPROVAL_STATUS.PENDING
+        : approvalStillValid
           ? DISCOUNT_APPROVAL_STATUS.APPROVED
-          : approvalStatus === DISCOUNT_APPROVAL_STATUS.APPROVED
-            ? DISCOUNT_APPROVAL_STATUS.APPROVED
-            : DISCOUNT_APPROVAL_STATUS.NONE,
+          : DISCOUNT_APPROVAL_STATUS.NONE;
+
+    // isPrintedCustomerBilling di-reset false oleh editOrRemoveLines setelah undo
+    if (
+      (existing?.navShipmentNo || existing?.navShipReturnValue) &&
+      existing?.isPrintedCustomerBilling
+    ) {
+      const saved = await upsertInvoice({
+        ...existing,
+        ...normalized,
+        discountApprovalStatus: nextDiscountStatus,
+        discountApprovedPrices:
+          nextDiscountStatus === DISCOUNT_APPROVAL_STATUS.PENDING
+            ? null
+            : existing.discountApprovedPrices,
         isPrintedCustomerBilling: true,
         done: false,
-        warehouseReady: false,
       });
       return {
-        action: "printed_awaiting_gateway",
+        action: "already_shipped",
         message:
-          "Bill dicetak; SalesOrderAutoPostingShip ditunda sampai Midtrans lunas.",
+          nextDiscountStatus === DISCOUNT_APPROVAL_STATUS.PENDING
+            ? "Bill sudah ter-ship; menunggu approve diskon admin sebelum bayar."
+            : "Bill sudah ter-ship ke NAV dan belum di-undo; SalesOrderAutoPostingShip tidak dikirim ulang.",
         invoice: saved,
         soap: null,
       };
     }
+
+    // Cetak Bill selalu ship NAV dulu (termasuk Midtrans) — struk wajib SO asli, tanpa fallback teks.
+    // Midtrans lunas tetap post invoice via bayarStateless / webhook (WsPostInvoiceSO).
 
     const soapConfig = await findSoapConfig(outletId);
     if (!soapConfig) {
@@ -292,15 +290,61 @@ export const createStatelessBillService = ({
         const saved = await upsertInvoice({
           ...existing,
           ...normalized,
+          discountApprovalStatus: nextDiscountStatus,
+          discountApprovedPrices:
+            nextDiscountStatus === DISCOUNT_APPROVAL_STATUS.PENDING
+              ? null
+              : existing.discountApprovedPrices,
           isPrintedCustomerBilling: true,
           done: false,
         });
         return {
           action: "already_shipped",
-          message: "Semua item sudah ter-ship di NAV; hanya cetak ulang.",
+          message:
+            nextDiscountStatus === DISCOUNT_APPROVAL_STATUS.PENDING
+              ? "Semua item sudah ter-ship; menunggu approve diskon admin sebelum bayar."
+              : "Semua item sudah ter-ship di NAV; hanya cetak ulang.",
           invoice: saved,
           soap: null,
         };
+      }
+    }
+
+    // Live stock NAV — sebelum SalesOrderAutoPostingShip (qty bill vs qty gudang)
+    if (typeof checkNavStock === "function" && linesToShip.length) {
+      const skus = [
+        ...new Set(
+          linesToShip.map((l) => String(l.sku || "").trim()).filter(Boolean),
+        ),
+      ];
+      const stock = await checkNavStock({ outletId, skus });
+      const qtyBySku = stock?.quantityBySku || {};
+      const billQty = sumQtyBySku(
+        linesToShip,
+        (l) => l.sku,
+        (l) => l.quantity,
+      );
+      const shortages = [];
+      for (const [sku, need] of Object.entries(billQty)) {
+        const availableRaw =
+          qtyBySku[sku] ?? qtyBySku[normSku(sku)] ?? qtyBySku[String(sku).toUpperCase()];
+        const available =
+          availableRaw == null || !Number.isFinite(Number(availableRaw))
+            ? 0
+            : Number(availableRaw);
+        if (available < need) {
+          shortages.push({ sku, need, available });
+        }
+      }
+      if (shortages.length) {
+        const detail = shortages
+          .map((s) => `${s.sku} butuh ${s.need}, stok NAV ${s.available}`)
+          .join("; ");
+        const err = new Error(`Stok NAV tidak cukup: ${detail}`);
+        err.statusCode = 409;
+        err.code = "NAV_STOCK_INSUFFICIENT";
+        err.shortages = shortages;
+        throw err;
       }
     }
 
@@ -330,9 +374,22 @@ export const createStatelessBillService = ({
 
     const returnValue = soapResult?.parsed?.returnValue || "";
     // return_value: "<No. Sales Order>;<No. Sales Shipment>", mis. "SO/RTL-26/09/00020;SS/RTL-26/09/00020"
-    const [navSalesOrderNo, navShipmentNo] = String(returnValue)
+    const [navSalesOrderNoRaw, navShipmentNo] = String(returnValue)
       .split(";")
       .map((part) => part.trim());
+    const navSalesOrderNo = navSalesOrderNoRaw || "";
+
+    // Stateless: wajib No. Sales Order (pola SO/...) — tanpa ini WsPostInvoiceSO tidak bisa
+    if (!navSalesOrderNo || !/^SO\//i.test(navSalesOrderNo)) {
+      const err = new Error(
+        `SalesOrderAutoPostingShip tidak mengembalikan No. Sales Order (return_value: "${returnValue || "(kosong)"}"). Cetak bill gagal.`,
+      );
+      err.statusCode = 502;
+      err.code = "NAV_SO_MISSING";
+      err.soapReturnValue = returnValue;
+      throw err;
+    }
+
     const returnLower = String(returnValue).trim().toLowerCase();
     const warehouseReady =
       Boolean(navShipmentNo) ||
@@ -343,7 +400,7 @@ export const createStatelessBillService = ({
     // Marker NAV dulu — wajib tersimpan supaya cetak ulang tidak ship dobel
     const navMarkers = {
       navDocumentNo: payload.header.documentNo,
-      navSalesOrderNo: navSalesOrderNo || existing?.navSalesOrderNo || null,
+      navSalesOrderNo,
       navShipmentNo: navShipmentNo || existing?.navShipmentNo || null,
       navShipments: [
         ...previousShipments,
@@ -370,11 +427,11 @@ export const createStatelessBillService = ({
       saved = await upsertInvoice({
         ...(existing || {}),
         ...normalized,
-        discountApprovalStatus: needsApproval
-          ? DISCOUNT_APPROVAL_STATUS.APPROVED
-          : approvalStatus === DISCOUNT_APPROVAL_STATUS.APPROVED
-            ? DISCOUNT_APPROVAL_STATUS.APPROVED
-            : DISCOUNT_APPROVAL_STATUS.NONE,
+        discountApprovalStatus: nextDiscountStatus,
+        discountApprovedPrices:
+          nextDiscountStatus === DISCOUNT_APPROVAL_STATUS.PENDING
+            ? null
+            : existing?.discountApprovedPrices ?? null,
         ...navMarkers,
       });
     } catch (saveError) {
@@ -404,7 +461,12 @@ export const createStatelessBillService = ({
     };
   };
 
-  const approveDiscount = async ({ outletId, invoiceId, approved = true }) => {
+  const approveDiscount = async ({
+    outletId,
+    invoiceId,
+    approved = true,
+    confirmVoidById,
+  }) => {
     const existing = await findInvoiceById(invoiceId);
     if (!existing) {
       const err = new Error("Invoice tidak ditemukan");
@@ -432,27 +494,43 @@ export const createStatelessBillService = ({
       throw err;
     }
 
+    // Tolak = void (undo NAV + isVoid). Cetak sudah ship; stok harus dikembalikan.
+    if (!approved) {
+      const voidResult = await voidBill({
+        outletId: effectiveOutletId,
+        invoiceId,
+        confirmVoidById,
+      });
+      const saved = await upsertInvoice({
+        ...voidResult.invoice,
+        discountApprovalStatus: DISCOUNT_APPROVAL_STATUS.REJECTED,
+        discountApprovedPrices: null,
+      });
+      return {
+        invoice: saved,
+        voided: true,
+        undone: voidResult.undone,
+        action: "rejected_and_voided",
+      };
+    }
+
     const discountApprovedPrices = {};
-    if (approved) {
-      for (const line of existing.currentBill || []) {
-        const sku = normSku(line.sku);
-        if (!sku) continue;
-        const price = effectiveUnitPrice(line, existing.diskon || []);
-        if (Number.isFinite(price)) {
-          discountApprovedPrices[sku] = Math.min(
-            price,
-            discountApprovedPrices[sku] ?? Infinity,
-          );
-        }
+    for (const line of existing.currentBill || []) {
+      const sku = normSku(line.sku);
+      if (!sku) continue;
+      const price = effectiveUnitPrice(line, existing.diskon || []);
+      if (Number.isFinite(price)) {
+        discountApprovedPrices[sku] = Math.min(
+          price,
+          discountApprovedPrices[sku] ?? Infinity,
+        );
       }
     }
 
     const saved = await upsertInvoice({
       ...existing,
-      discountApprovalStatus: approved
-        ? DISCOUNT_APPROVAL_STATUS.APPROVED
-        : DISCOUNT_APPROVAL_STATUS.REJECTED,
-      discountApprovedPrices: approved ? discountApprovedPrices : null,
+      discountApprovalStatus: DISCOUNT_APPROVAL_STATUS.APPROVED,
+      discountApprovedPrices,
     });
 
     return { invoice: saved };
@@ -620,11 +698,30 @@ export const createStatelessBillService = ({
       throw err;
     }
     if (!existing.navDocumentNo) {
-      const err = new Error(
-        "Invoice belum di-ship ke NAV; edit cukup lokal tanpa undo shipment",
-      );
-      err.statusCode = 400;
-      throw err;
+      // Midtrans / belum ship: belum ada shipment di NAV → update bill lokal saja
+      const nextBill =
+        currentBill != null
+          ? currentBill
+          : (existing.currentBill || []).filter(
+              (l) => !removeSkus.includes(l.sku),
+            );
+      const saved = await upsertInvoice({
+        ...existing,
+        currentBill: nextBill,
+        diskon: diskon != null ? diskon : existing.diskon,
+        warehouseReady: false,
+        isPrintedCustomerBilling: false,
+        // Edit setelah cetak → wajib lewat discount gate lagi saat Cetak Bill
+        discountApprovalStatus: DISCOUNT_APPROVAL_STATUS.NONE,
+        discountApprovedPrices: null,
+      });
+      return {
+        action: "local_only",
+        message:
+          "Invoice belum di-ship ke NAV; perubahan disimpan lokal tanpa undo shipment",
+        invoice: saved,
+        undone: [],
+      };
     }
     if (existing.done) {
       const err = new Error("Bill sudah lunas; gunakan void untuk membatalkan");
@@ -701,6 +798,8 @@ export const createStatelessBillService = ({
       navUndoneLines: [...(existing.navUndoneLines || []), ...undoResults],
       navUndoAt: new Date(),
       isPrintedCustomerBilling: false,
+      discountApprovalStatus: DISCOUNT_APPROVAL_STATUS.NONE,
+      discountApprovedPrices: null,
     });
 
     return {
@@ -722,7 +821,7 @@ export const createStatelessBillService = ({
     tanggalBayar,
   }) => {
     await assertStatelessOutlet(outletId);
-    const existing = await findInvoiceById(invoiceId);
+    let existing = await findInvoiceById(invoiceId);
     if (!existing) {
       const err = new Error("Invoice tidak ditemukan");
       err.statusCode = 404;
@@ -742,6 +841,56 @@ export const createStatelessBillService = ({
       err.statusCode = 400;
       throw err;
     }
+
+    // Defense: harga di bawah web tanpa approve valid → blokir bayar (meski status bukan pending)
+    {
+      const webPriceBySku = await buildWebPriceMap(
+        outletId,
+        existing.currentBill || [],
+      );
+      const needsApproval = billNeedsDiscountApproval(
+        {
+          currentBill: existing.currentBill || [],
+          diskon: existing.diskon || [],
+        },
+        webPriceBySku,
+      );
+      const approvedPrices = existing.discountApprovedPrices;
+      const approvalStillValid =
+        existing.discountApprovalStatus === DISCOUNT_APPROVAL_STATUS.APPROVED &&
+        (!approvedPrices ||
+          (existing.currentBill || [])
+            .filter((line) =>
+              lineNeedsDiscountApproval(
+                line,
+                webPriceBySku[line.sku] ??
+                  webPriceBySku[normSku(line.sku)] ??
+                  line.RpHargaLowest,
+                existing.diskon || [],
+              ),
+            )
+            .every((line) => {
+              const approved = Number(approvedPrices[normSku(line.sku)]);
+              return (
+                Number.isFinite(approved) &&
+                effectiveUnitPrice(line, existing.diskon || []) >=
+                  approved - 0.5
+              );
+            }));
+      if (needsApproval && !approvalStillValid) {
+        await upsertInvoice({
+          ...existing,
+          discountApprovalStatus: DISCOUNT_APPROVAL_STATUS.PENDING,
+          done: false,
+        });
+        const err = new Error(
+          "Harga di bawah harga web — menunggu approve discount; tidak bisa bayar",
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
     if (!existing.navDocumentNo) {
       // Midtrans: done bisa true sebelum ship — ship dulu lalu lanjut invoice
       if (existing.done) {
@@ -778,6 +927,16 @@ export const createStatelessBillService = ({
         throw err;
       }
     }
+    // WsPostInvoiceSO wajib No. Sales Order dari ship (pola SO/...)
+    if (!existing.navSalesOrderNo || !/^SO\//i.test(String(existing.navSalesOrderNo))) {
+      const err = new Error(
+        "navSalesOrderNo kosong / tidak valid — bill belum punya No. Sales Order NAV. Cetak bill (ship) ulang dulu.",
+      );
+      err.statusCode = 400;
+      err.code = "NAV_SO_MISSING";
+      throw err;
+    }
+
     // Idempoten berdasarkan post NAV, bukan `done`: Midtrans bisa set done lebih dulu
     if (existing.navInvoicedAt || existing.navSalesInvoiceNo) {
       return {
@@ -801,13 +960,10 @@ export const createStatelessBillService = ({
 
     let soapResult;
     try {
-      // WsPostInvoiceSO butuh No. Sales Order NAV (return_value ship),
-      // bukan DocumentNo request POS (sering beda karena NoSeries).
-      const soDocNo = existing.navSalesOrderNo || existing.navDocumentNo;
       soapResult = await executeNavSoap({
         outletId,
         operationKey: NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO,
-        payload: { docNo: soDocNo },
+        payload: { docNo: existing.navSalesOrderNo },
       });
     } catch (error) {
       if (typeof releaseInvoicePosting === "function") {
@@ -820,6 +976,19 @@ export const createStatelessBillService = ({
     const navSalesInvoiceNo = returnValue
       ? String(returnValue).split(";")[0].trim() || null
       : null;
+
+    if (!navSalesInvoiceNo) {
+      if (typeof releaseInvoicePosting === "function") {
+        await releaseInvoicePosting(invoiceId).catch(() => {});
+      }
+      const err = new Error(
+        `WsPostInvoiceSO tidak mengembalikan No. Sales Invoice (return_value: ${JSON.stringify(returnValue || "(kosong)")})`,
+      );
+      err.statusCode = 502;
+      err.code = "NAV_SI_MISSING";
+      err.soapReturnValue = returnValue;
+      throw err;
+    }
 
     const saved = await upsertInvoice({
       ...existing,

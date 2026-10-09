@@ -53,6 +53,12 @@ const EMPTY_EXTERNAL_PRODUCT = {
   lastSyncSummary: null,
 };
 
+const EMPTY_MIDTRANS = {
+  clientKey: "",
+  serverKey: "",
+  isProduction: false,
+};
+
 const TABS = [
   { id: "umum", label: "Umum" },
   { id: "tim", label: "Tim & Brand" },
@@ -79,6 +85,7 @@ export default function ModalOutletEdit({
 }) {
   const [activeTab, setActiveTab] = useState("umum");
   const [soapForm, setSoapForm] = useState(EMPTY_SOAP);
+  const [midtransForm, setMidtransForm] = useState(EMPTY_MIDTRANS);
   const [adForm, setAdForm] = useState(EMPTY_AD);
   const [hasExistingSoapPassword, setHasExistingSoapPassword] = useState(false);
   const [externalProductForm, setExternalProductForm] = useState(
@@ -90,7 +97,12 @@ export default function ModalOutletEdit({
 
   useEffect(() => {
     setActiveTab("umum");
-  }, [outlet?._id]);
+    setMidtransForm({
+      clientKey: "",
+      serverKey: "",
+      isProduction: Boolean(outlet?.midtransIsProduction),
+    });
+  }, [outlet?._id, outlet?.midtransIsProduction]);
 
   useEffect(() => {
     if (!outlet?._id) return;
@@ -281,12 +293,54 @@ export default function ModalOutletEdit({
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
+      const clientTrim = midtransForm.clientKey.trim();
+      const serverTrim = midtransForm.serverKey.trim();
+      // Frontend guard — BE juga enforce; ini biar toast jelas sebelum request
+      if (Boolean(clientTrim) !== Boolean(serverTrim)) {
+        toast.error(
+          "Isi Client Key dan Server Key bersamaan, atau kosongkan keduanya (tidak mengubah key tersimpan).",
+        );
+        return;
+      }
+      if (clientTrim && serverTrim) {
+        const clientSb = clientTrim.startsWith("SB-");
+        const serverSb = serverTrim.startsWith("SB-");
+        if (clientSb !== serverSb) {
+          toast.error(
+            "Client Key dan Server Key beda environment (SB- sandbox vs production).",
+          );
+          return;
+        }
+        const keyIsProduction = !serverSb;
+        if (midtransForm.isProduction && !keyIsProduction) {
+          toast.error(
+            "Mode Production dicentang tetapi key berawalan SB- (sandbox).",
+          );
+          return;
+        }
+        if (!midtransForm.isProduction && keyIsProduction) {
+          toast.error(
+            "Mode Production tidak dicentang tetapi key production. Centang Production atau pakai key SB-.",
+          );
+          return;
+        }
+      }
+
       const outletPayload = {
         ...outlet,
         defaultNoSeries: soapForm.defaults.noSeries || "",
         defaultSellToCustNo: soapForm.defaults.sellToCustNo || "",
         defaultSellToCustName: soapForm.defaults.sellToCustName || "",
+        midtransIsProduction: Boolean(midtransForm.isProduction),
       };
+      // Jangan kirim mask/plaintext lama dari list — kosong = jangan overwrite
+      delete outletPayload.midtransClientKey;
+      delete outletPayload.midtransServerKey;
+      delete outletPayload.hasMidtransClientKey;
+      delete outletPayload.hasMidtransServerKey;
+      delete outletPayload.midtransIsSandbox;
+      if (clientTrim) outletPayload.midtransClientKey = clientTrim;
+      if (serverTrim) outletPayload.midtransServerKey = serverTrim;
       const saveRes = await onSave(outletPayload);
 
       if (outlet._id && soapForm.endpoint && soapForm.usernameNTLM) {
@@ -584,24 +638,11 @@ export default function ModalOutletEdit({
                       }))
                     }
                   />
-                  <div className="grid grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      placeholder="searchKey — kosong = full catalog"
-                      className="input input-bordered bg-white"
-                      value={externalProductForm.searchKey}
-                      onChange={(e) =>
-                        setExternalProductForm((p) => ({
-                          ...p,
-                          searchKey: e.target.value,
-                        }))
-                      }
-                    />
                     <input
                       type="number"
                       min="1"
                       placeholder="Page limit"
-                      className="input input-bordered bg-white"
+                      className="input input-bordered bg-white w-full"
                       value={externalProductForm.pageLimit}
                       onChange={(e) =>
                         setExternalProductForm((p) => ({
@@ -610,7 +651,6 @@ export default function ModalOutletEdit({
                         }))
                       }
                     />
-                  </div>
                   <input
                     type="password"
                     placeholder={
@@ -811,6 +851,86 @@ export default function ModalOutletEdit({
                     </p>
                   </section>
                 )}
+
+                <section className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4 space-y-3">
+                  <h4 className="font-semibold text-indigo-900 flex items-center gap-2">
+                    <CreditCard className="w-4 h-4" />
+                    Midtrans (per outlet)
+                  </h4>
+                  <p className="text-xs text-indigo-800/80">
+                    Client/Server Key khusus outlet ini. Input kosong = tidak
+                    mengubah key tersimpan.
+                  </p>
+                  {(outlet.hasMidtransClientKey ||
+                    outlet.hasMidtransServerKey ||
+                    outlet.midtransClientKey ||
+                    outlet.midtransServerKey) && (
+                    <p className="text-xs font-mono text-indigo-900 bg-white/70 rounded-lg px-3 py-2 border border-indigo-100">
+                      client: {outlet.midtransClientKey || "(tersimpan)"}
+                      <br />
+                      server: {outlet.midtransServerKey || "(tersimpan)"}
+                      <br />
+                      env:{" "}
+                      {outlet.midtransIsSandbox
+                        ? "sandbox (SB-)"
+                        : outlet.midtransIsProduction
+                          ? "production"
+                          : "sandbox / belum terdeteksi"}
+                    </p>
+                  )}
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={
+                      outlet.hasMidtransClientKey || outlet.midtransClientKey
+                        ? "Client key baru (kosongkan jika tidak ubah)"
+                        : "Midtrans Client Key"
+                    }
+                    className="input input-bordered w-full bg-white"
+                    value={midtransForm.clientKey}
+                    onChange={(e) =>
+                      setMidtransForm((p) => ({
+                        ...p,
+                        clientKey: e.target.value,
+                      }))
+                    }
+                  />
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={
+                      outlet.hasMidtransServerKey || outlet.midtransServerKey
+                        ? "Server key baru (kosongkan jika tidak ubah)"
+                        : "Midtrans Server Key"
+                    }
+                    className="input input-bordered w-full bg-white"
+                    value={midtransForm.serverKey}
+                    onChange={(e) =>
+                      setMidtransForm((p) => ({
+                        ...p,
+                        serverKey: e.target.value,
+                      }))
+                    }
+                  />
+                  <label className="flex items-center gap-2 text-sm text-indigo-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="checkbox checkbox-sm checkbox-primary"
+                      checked={Boolean(midtransForm.isProduction)}
+                      onChange={(e) =>
+                        setMidtransForm((p) => ({
+                          ...p,
+                          isProduction: e.target.checked,
+                        }))
+                      }
+                    />
+                    Mode production (key tanpa awalan SB-)
+                  </label>
+                  <p className="text-[11px] text-indigo-800/70">
+                    Checkbox harus cocok dengan key. Snap runtime mengikuti prefix
+                    key (SB- = sandbox), bukan checkbox saja.
+                  </p>
+                </section>
 
                 <section className="rounded-xl border border-green-100 bg-green-50/40 p-4 space-y-3">
                   <h4 className="font-semibold text-green-900 flex items-center gap-2">

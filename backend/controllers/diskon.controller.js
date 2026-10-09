@@ -26,7 +26,6 @@ export const registerDiskon = async (req, res) => {
     berlakuDari,
     quantityTersedia,
   } = req.body;
-  console.log(req.body);
 
   if (!judulDiskon) {
     return res.status(400).json({

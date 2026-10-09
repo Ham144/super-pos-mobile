@@ -10,7 +10,8 @@
     "ios": "expo run:ios",
     "bundlejs": "npx react-native bundle --platform android --dev false --entry-file index.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res/",
     "postinstall": "rndebugger-open",
-    "patch": "node scripts/set-env-production.js && eas update --branch production --platform android --message \"update production\""
+    "patch": "node scripts/set-env-production.js && eas update --branch production --platform android --message \"update production\"",
+    "build": "cd android && gradlew.bat --stop & gradlew.bat clean assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --rerun-tasks --no-build-cache"
   },
   "expo": {
     "doctor": {

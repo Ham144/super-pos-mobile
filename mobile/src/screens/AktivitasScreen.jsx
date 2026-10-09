@@ -27,9 +27,14 @@ import { useOnlineSync } from "../hooks/useOnlineSync";
 import { endOfDayBySku, voidBillStateless } from "../api";
 import { useOutlet } from "../store";
 import { filterBillsForOutlet } from "../utils/reconcileOutletSession";
+import {
+  hydrateStatelessBillsFromServer,
+  isBillSyncedToDb,
+} from "../utils/statelessBills";
 
 const AktivitasScreen = ({ navigation }) => {
   const { outlet } = useOutlet();
+  const isStateless = outlet?.mode === "stateless";
   const [transactions, setTransactions] = useState([]);
   const [filteredTransactions, setFilteredTransactions] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -44,9 +49,10 @@ const AktivitasScreen = ({ navigation }) => {
   const [filterStatus, setFilterStatus] = useState("all"); // all, done, pending, void, requestingVoid
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [datePickerType, setDatePickerType] = useState("start"); // 'start' or 'end'
+  // Default: tanpa filter tanggal (sama seperti BillHistory — semua bill outlet)
   const [dateFilter, setDateFilter] = useState({
-    startDate: new Date(new Date().toISOString().split("T")[0]),
-    endDate: new Date(new Date().toISOString().split("T")[0]),
+    startDate: null,
+    endDate: null,
   });
   const [showDateFilterModal, setShowDateFilterModal] = useState(false);
   const { handleSinkronisasi } = useOnlineSync();
@@ -54,29 +60,37 @@ const AktivitasScreen = ({ navigation }) => {
   const loadTransactions = useCallback(async () => {
     try {
       setIsLoading(true);
-      const billsData = await AsyncStorage.getItem("bills");
 
-      if (billsData) {
-        const parsedBills = filterBillsForOutlet(
-          JSON.parse(billsData),
-          outlet?.kodeOutlet
-        );
-        // Sort by createdAt in descending order (newest first)
-        const sortedBills = parsedBills.sort(
-          (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
-        );
-
-        setTransactions(sortedBills);
-
-        // Apply initial filter
-        applyFilter(sortedBills, filterStatus);
+      // Stateless: setelah login ulang bills lokal kosong — tarik dari Mongo
+      if (isStateless) {
+        try {
+          await hydrateStatelessBillsFromServer({
+            kodeOutlet: outlet?.kodeOutlet,
+            outletId: outlet?._id,
+          });
+        } catch (e) {
+          console.warn("Hydrate bill Aktivitas gagal:", e?.message || e);
+        }
       }
+
+      const billsData = await AsyncStorage.getItem("bills");
+      const parsedBills = filterBillsForOutlet(
+        billsData ? JSON.parse(billsData) : [],
+        outlet?.kodeOutlet,
+        outlet?._id,
+      );
+      const sortedBills = [...parsedBills].sort(
+        (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+      );
+
+      setTransactions(sortedBills);
+      applyFilter(sortedBills, filterStatus);
     } catch (error) {
       console.error("Error loading transactions:", error);
     } finally {
       setIsLoading(false);
     }
-  }, [filterStatus, outlet?.kodeOutlet]);
+  }, [filterStatus, outlet?.kodeOutlet, outlet?._id, isStateless]);
 
   // Listen for app state changes
   useEffect(() => {
@@ -201,43 +215,23 @@ const AktivitasScreen = ({ navigation }) => {
 
   // Efek untuk menghitung statistik berdasarkan filteredTransactions
   useEffect(() => {
-    if (filteredTransactions.length > 0) {
-      // Hitung total pendapatan dari transaksi yang sudah selesai
-      const totalPendapatan = filteredTransactions
-        .filter((bill) => bill.done)
-        .reduce((sum, bill) => {
-          const billTotal = Number(bill.total) || 0;
-          return sum + billTotal;
-        }, 0);
+    const totalPendapatan = filteredTransactions
+      .filter((bill) => bill.done)
+      .reduce((sum, bill) => sum + (Number(bill.total) || 0), 0);
 
-      // Hitung total item terjual
-      const totalItems = filteredTransactions
-        .filter((bill) => bill.done)
-        .flatMap((bill) => bill.currentBill || [])
-        .reduce((sum, item) => {
-          const quantity = Number(item.quantity) || 0;
-          return sum + quantity;
-        }, 0);
+    const totalItems = filteredTransactions
+      .filter((bill) => bill.done)
+      .flatMap((bill) => bill.currentBill || [])
+      .reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
-      // Hitung berbagai statistik
-      const totalTransaksi = filteredTransactions.length;
-      const belumBayar = filteredTransactions.filter(
-        (bill) => !bill.done,
-      ).length;
-      const dibatalkan = filteredTransactions.filter(
-        (bill) => bill.isVoid,
-      ).length;
-
-      // Update statsData
-      setStatsData({
-        totalPendapatan,
-        totalTerjual: totalItems,
-        totalTransaksi,
-        belumBayar,
-        dibatalkan,
-        today: new Date().toISOString().split("T")[0],
-      });
-    }
+    setStatsData({
+      totalPendapatan,
+      totalTerjual: totalItems,
+      totalTransaksi: filteredTransactions.length,
+      belumBayar: filteredTransactions.filter((bill) => !bill.done).length,
+      dibatalkan: filteredTransactions.filter((bill) => bill.isVoid).length,
+      today: new Date().toISOString().split("T")[0],
+    });
   }, [filteredTransactions]);
 
   const formatDate = (dateString) => {
@@ -384,7 +378,7 @@ const AktivitasScreen = ({ navigation }) => {
           </Text>
         )}
 
-        {!item.sync && (
+        {!isBillSyncedToDb(item, isStateless) && (
           <View className="mt-2">
             <Text
               className="text-xs text-red-500"

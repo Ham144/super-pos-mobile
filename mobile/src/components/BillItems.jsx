@@ -15,14 +15,14 @@ export const formatRp = (value) =>
   );
 
 const BillItem = memo(
-  ({ item, onRemove, onEdit, isPaid }) => {
+  ({ item, onRemove, onEdit, isPaid, canEdit, canRemove }) => {
     const lineTotal = (Number(item?.RpHargaDasar) || 0) * (item?.quantity || 0);
     const overLimit = item.quantity > item.limitQuantity;
 
     return (
       <View style={[styles.row, isPaid && styles.rowPaid]}>
         <View style={styles.leftActions}>
-          {!isPaid ? (
+          {canRemove ? (
             <Pressable onPress={() => onRemove(item)} hitSlop={8}>
               <CircleX size={20} color="red" />
             </Pressable>
@@ -75,7 +75,7 @@ const BillItem = memo(
           <Text style={[styles.priceText, isPaid && styles.priceTextPaid]}>
             Rp {formatRp(lineTotal)}
           </Text>
-          {!isPaid ? (
+          {canEdit ? (
             <Pressable onPress={() => onEdit(item)} hitSlop={8}>
               <Pencil size={20} color="#3B82F6" />
             </Pressable>
@@ -88,6 +88,8 @@ const BillItem = memo(
   },
   (prev, next) =>
     prev.isPaid === next.isPaid &&
+    prev.canEdit === next.canEdit &&
+    prev.canRemove === next.canRemove &&
     prev.item?.sku === next.item?.sku &&
     prev.item?.quantity === next.item?.quantity &&
     prev.item?.catatan === next.item?.catatan &&
@@ -101,23 +103,43 @@ export const BillItems = memo(({ onEditItem, onRemoveItem }) => {
     (state) => state.removeFromCurrentBill,
   );
   const isPaid = useCurrentBill((state) => state.done);
+  const discountApprovalStatus = useCurrentBill(
+    (state) => state.discountApprovalStatus,
+  );
+  const isPrintedCustomerBilling = useCurrentBill(
+    (state) => state.isPrintedCustomerBilling,
+  );
+  const navSalesOrderNo = useCurrentBill((state) => state.navSalesOrderNo);
+
+  // Pencil: kunci setelah cetak / ship / pending approve (harga/qty tidak diubah lewat modal)
+  const canEdit =
+    !isPaid &&
+    discountApprovalStatus !== "pending" &&
+    !isPrintedCustomerBilling &&
+    !navSalesOrderNo;
+
+  // Hapus (CircleX): tetap boleh setelah cetak-bill → void per SKU (undo NAV).
+  // Hanya dikunci kalau sudah lunas.
+  const canRemove = !isPaid;
 
   const handleRemoveItem = useCallback(
     (item) => {
+      if (!canRemove) return;
       if (typeof onRemoveItem === "function") {
         onRemoveItem(item);
         return;
       }
       removeFromCurrentBill(item);
     },
-    [onRemoveItem, removeFromCurrentBill],
+    [canRemove, onRemoveItem, removeFromCurrentBill],
   );
 
   const handleEditItem = useCallback(
     (item) => {
+      if (!canEdit) return;
       onEditItem?.(item);
     },
-    [onEditItem],
+    [canEdit, onEditItem],
   );
 
   const keyExtractor = useCallback((item) => item.sku, []);
@@ -129,9 +151,11 @@ export const BillItems = memo(({ onEditItem, onRemoveItem }) => {
         onRemove={handleRemoveItem}
         onEdit={handleEditItem}
         isPaid={isPaid}
+        canEdit={canEdit}
+        canRemove={canRemove}
       />
     ),
-    [handleRemoveItem, handleEditItem, isPaid],
+    [handleRemoveItem, handleEditItem, isPaid, canEdit, canRemove],
   );
 
   if (!currentBill?.length) {
@@ -165,7 +189,7 @@ export const BillItems = memo(({ onEditItem, onRemoveItem }) => {
         initialNumToRender={8}
         windowSize={5}
         removeClippedSubviews
-        extraData={isPaid}
+        extraData={`${isPaid}-${canEdit}-${canRemove}`}
       />
     </View>
   );

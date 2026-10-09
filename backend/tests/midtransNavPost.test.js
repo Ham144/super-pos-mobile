@@ -148,12 +148,15 @@ test("Midtrans PAID belum ship → SalesOrderAutoPostingShip lalu WsPostInvoiceS
   assert.equal(result.invoice.navSalesInvoiceNo, "SI/RTL-1");
 });
 
-test("Cetak Bill Midtrans menunda ship sampai forceShip", async () => {
+test("Cetak Bill Midtrans langsung ship (SO wajib di struk, tanpa PENDING PAYMENT)", async () => {
   const invoice = {
     ...paidStatelessInvoice(),
     done: false,
     navDocumentNo: undefined,
     navShipmentNo: undefined,
+    navSalesOrderNo: undefined,
+    navShipReturnValue: undefined,
+    isPrintedCustomerBilling: false,
   };
   const deps = createDeps(invoice);
   const service = createStatelessBillService(deps);
@@ -165,16 +168,21 @@ test("Cetak Bill Midtrans menunda ship sampai forceShip", async () => {
       kodeInvoice: invoice.kodeInvoice,
       currentBill: invoice.currentBill,
       paymentMethod: "Midtrans",
+      salesPerson: invoice.salesPerson,
+      spg: invoice.spg,
       total: 10000,
       subTotal: 10000,
     },
   });
-  assert.equal(printed.action, "printed_awaiting_gateway");
-  assert.equal(deps.soapCalls.length, 0);
+  assert.equal(printed.action, "shipped");
+  assert.equal(
+    deps.soapCalls[0].operationKey,
+    NAV_SOAP_OPERATIONS.SALES_ORDER_AUTO_POSTING_SHIP,
+  );
+  assert.ok(printed.invoice.navDocumentNo);
   assert.equal(printed.invoice.isPrintedCustomerBilling, true);
-  assert.equal(printed.invoice.navDocumentNo, undefined);
 
-  // Setelah Midtrans lunas
+  // Setelah Midtrans lunas → post SI saja (ship sudah ada)
   deps.invoices.set(invoice._id, {
     ...deps.invoices.get(invoice._id),
     done: true,
@@ -184,9 +192,10 @@ test("Cetak Bill Midtrans menunda ship sampai forceShip", async () => {
     service,
   });
   assert.equal(afterPay.posted, true);
-  assert.equal(
-    deps.soapCalls[0].operationKey,
-    NAV_SOAP_OPERATIONS.SALES_ORDER_AUTO_POSTING_SHIP,
+  assert.ok(
+    deps.soapCalls.some(
+      (c) => c.operationKey === NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO,
+    ),
   );
 });
 

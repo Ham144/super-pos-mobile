@@ -166,7 +166,7 @@ const DetailModal = ({ visible, setModalVisible, handleCetakBill }) => {
     setModalVisible(false);
 
     if (handleCetakBill) {
-      await handleCetakBill();
+      await handleCetakBill({});
     }
   };
 

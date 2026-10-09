@@ -47,11 +47,28 @@ export const approveDiscountStateless = async ({ invoiceId, approved = true }) =
     return response.data;
   };
 
-  export const getAllBill = async () => {
+/** Batch cek status approve diskon dari server (setelah admin approve di web). */
+export const getDiscountStatusStateless = async (invoiceIds = []) => {
+  const ids = (invoiceIds || []).filter(Boolean);
+  if (!ids.length) return { data: [] };
+  const response = await axios.get(
+    `${await getBaseUrl()}/api/v1/stateless/discount-status`,
+    {
+      params: { ids: ids.join(",") },
+      headers: await getMobileAuthHeaders(),
+    },
+  );
+  return response.data;
+};
+
+  export const getAllBill = async ({ outletId = null, limit = 500 } = {}) => {
     const token = await AsyncStorage.getItem("token");
+    const params = { limit: String(limit) };
+    if (outletId) params.outletId = String(outletId);
     const response = await axios.get(
       `${await getBaseUrl()}/api/v1/invoice/getAllInvoice`,
       {
+        params,
         headers: {
           mobile: `Bearer ${token}`,
         },

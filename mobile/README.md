@@ -40,73 +40,147 @@ hapus {
 untuk production web :
 npx expo export --platform web
 
-Test kondisi berikut :
-Promo, Diskon, voucher ✅
-Transaksi Online ✅
-Transaksi Offline ✅
-Pembelian Qtty Negativ ✅
-Ganti Barang Bonus ✅
-Void Invoice(Pembatalan) ✅
-Printer gagal ✅
-Race Condition sync ✅
-Menyimpan Customer ✅
-Kirim Kwitansi Tertunda ✅
-Bill Offline punya outlet lain (atasi pakai fitur perbarui inventory seluruhnya saja di setting)✅
-
-#12-06-2025
-[x] simple promo by amount total bukan per satuan (mode: simple_total)
-[x] fitur hapus promo di jalan
-[x] atur ulang quantity bonus promo di jalan
-[x] bug perubahan status, kalau gagal print dan klik cancel kenapa done nya diterusin
-(web)
-
-[x]ui mobile double item sku karena kesalahan sorting
-[x]ganti struct helper menampilkan sku bukan desc
-[x]edit quantity dari /item_library sudah dimatikan sekarang harus dari PO receive
-[x]set kwitansi true terlewat
-[x]cari kesalahan fungsi aggregate perubahan quantity
-[x] kalau outlet nya diganti, kasih peringatan (seseorang mengganti outletmu, setelah sync terkahir kamu akan logout otomatis)
-[x] perbaiki masuk bulk upload csv \_id nya
-[x] add: config printer harusnya nempel di outlet sebagai array yang bisa dipilih
-[x] penyesuaian industri: 
-    - rename bukti pembayaran -> INV PEMBELIAN
-    - rename invoice bill -> PRINT BILL
-[x] perubahan PRINT BILL:
-kode invoice == extDoc
-SO dibawah kode invoice
-[] perubahan INV PEMBELIAN:
-keluarkan SI number di printer
-
-
 update code javascript dan UI tanpa reinstall pakai lib expo-updates
 tanpa reinstall : eas update --branch production --message "Perbaikan UI dan logika printer"
 atau: npm run patch (set environment=production lalu eas update branch production)
 app clone ini: package com.csi.superpos, EAS project @mastermind144/csi-super-pos, channel production.
 OTA hanya masuk ke APK dengan runtimeVersion sama (1.0.0). Ganti native module / runtimeVersion = build APK ulang.
 
+Log perubahan / TODO web: lihat `frontend/todo.md` (juga ditampilkan di Home web admin).
 
-note: 
-## alur logika outlet mode stateless: 
-### jangan pakai syncMobileRoute, buat endpoint baru aja. syncMobileRoute biar untuk outlet mode offline
-- di sebelah kiri tampilkan daftar inventory langsung dari GetInventoryByLocationMultiple dengan cara get partial yang terlihat di layar
-(optional layer start )
-- klik tombol cetak bill: jika kasir  menetapkan diskon maka hanya simpan bill ke db dengan status menunggu konfirmasi approve discount tanpa hit function soap
-(optional layer start)
-- klik tombol cetak bill: saat tombol cetak bill (customer). jalankan soap SalesOrderAutoPostingShip dan simpan bill ke db untuk tau apakah di gudang ready
-- struk customer akan keluar dan diberikan ke customer untuk dibaca
-(optional layer start)
-- user meminta sku tertentu di hapus/diedit: maka soap GetSalesShipmentLines -> soap WsUndoShipment 
-(optional layer end)
-- tombol bayar berhasil: ubah status bill done: true, jalankan WsPostInvoiceSO
-(optional layer start )
-- void: di keesokan hari user ingin semua pembelian sku dalam 1 bill dibatalkan jalankan soap GetSalesShipmentLines -> soapWsUndoShipment 
-(optional layer end)
+---
 
-## Manual smoke (stateless outlet) — launch checklist
-1. Live stock kiri update dari NAV (GetInventoryByLocationMultiple).
-2. Cetak tanpa diskon bawah web → ship + PRINT BILL ExtDoc + SO.
-3. Cetak dengan diskon di bawah harga web → pending (badge), Bayar disabled; admin Approve di web Invoices → kasir cetak lagi → stock turun.
-4. Edit/hapus line setelah ship → undo OK; Bayar cash/EDC → SI di INV PEMBELIAN (Subtotal + PPN 11% + Total).
-5. Midtrans lunas → SI terposting NAV (webhook/status) + kwitansi.
-6. Web void invoice stateless yang sudah ship → NAV undo; offline void tetap restore Mongo.
-7. WA: nomor customer terisi → kirim langsung saat lunas (offline sync / bayar / Midtrans); gagal jaringan diabaikan.
+## Human e2e test checklist
+
+`[]` belum 
+
+`[x]` sudah tes.
+
+### Auth — harus sukses
+
+[x] Mobile login app (username/password) → masuk, token tersimpan  
+[x] Mobile login LDAP → masuk (user AD valid + ada di kasirList outlet)  
+[x] Web login app → cookie token, masuk Home  
+[x] Web login LDAP → cookie token, masuk Home  
+[x] Logout web → cookie hilang, API berikutnya 401 / balik login  
+[x] Logout / clear session mobile → balik Login, data sesi terhapus  
+[x] Ganti backend URL di mobile settings → ping OK → login ke server itu
+[x] inventory berganti saat outlet diganti paksa
+[x] tombol sync muncul outlet mode offline, dan hilang mode 
+
+### Auth — harus gagal
+
+[x] Login app password salah → "Kredensial salah", tidak masuk  
+[x] Login app username tidak ada → "Kredensial salah", tidak masuk  
+[x] Login app username/password kosong → ditolak (pesan error)  
+[x] Login LDAP password salah / user AD tidak ada → gagal, tidak masuk  
+[x] Login LDAP AD mati / host salah → gagal, tidak masuk  
+[x] Login LDAP user description kosong di AD → gagal  
+[] Login LDAP akun `isDisabled=true` → 403 "Akun anda telah dinonaktifkan" 
+[x] Login LDAP tanpa outlet di sistem → 403 `OUTLET_REQUIRED`
+[x] Mobile request tanpa token / token dihapus → 401 → force logout ke Login
+[x] Mobile token rusak / diganti manual → 401 "Invalid or expired token" → logout
+[x] Web request tanpa cookie → 401 No Authentication
+[x] User dihapus dari DB tapi token lama masih ada → 403 `USER_NOT_FOUND` → logout
+
+### Authorization — harus sukses
+
+[x] cek penguncian page yang dikunci fitur "Blocked Access By Page"
+[x] Kasir dengan akses invoice → buka Invoices / transaksi OK
+[x] User di `kasirList` outlet A → sync / bill outlet A OK
+[x] Switch outlet ke outlet yang diizinkan → currentOutlet update, data ikut outlet baru
+[] Endpoint skip outlet check (getUserInfo, switch-outlet, simple-outlet-list) tetap jalan meski outlet sedang diperbaiki
+
+### Authorization — harus gagal
+
+[x] Kasir LDAP default → halaman blocked (`/all_account`, `/outlet_list`, `/ldap_config`, `/item_library` edit, dll) tidak bisa dibuka / "tidak memiliki akses Fitur ini"
+[x] User `blockedAccess` berisi path fitur X → UI + API path itu 403
+[x] User tidak ada di `kasirList` outlet manapun → 403 `OUTLET_REQUIRED` / tidak bisa transaksi
+[x] User dihapus dari `kasirList` outlet saat masih login → sync/API → `OUTLET_ACCESS_REVOKED` / diminta logout-login
+[x] Admin ganti outlet user di web saat kasir masih buka app → peringatan outlet berganti → logout setelah sync
+[x] Akun `isDisabled=true` (setelah sempat login) → request berikutnya 403 dinonaktifkan
+[x] Coba akses API outlet B pakai sesi outlet A (bukan anggota) → ditolak
+[x] SPG / role terbatas → tidak bisa buka menu yang di-block di `blockedAccess`
+
+### Regresi umum (fitur lama, tidak ada perubahan merusak)
+
+[] Promo
+[] Diskon
+[] Voucher
+[] Transaksi mode stateless
+[] Transaksi mode offline
+[] Pembelian qty negative ditolak / aman
+[] Ganti barang bonus di jalan
+[] Void invoice
+[] Printer gagal → handle error, status bill tidak salah jadi done
+[] Race condition sync
+[] Menyimpan customer
+[] Kirim kwitansi tertunda
+[] Bill offline outlet lain → atasi via perbarui inventory di setting
+[] Invoice print auto 2x (ori + copy)
+[] Print struk end of day (kelompok SKU)
+[] Settlement payment method (hitung di backend)
+[] Ext code searchable di bill history / invoice web
+
+### Stateless — inventory & cetak bill
+
+Prasyarat: outlet `mode=stateless`, stok NAV cukup, customer terisi, printer OK.
+
+[x] Scroll daftar barang kiri → qty live dari NAV
+[x] Cetak Bill tanpa diskon custom → PRINT BILL; Ext doc + SO (`SO/...`), bukan `-`
+[x] Invoice Mongo `navSalesOrderNo` pola `SO/`; stock lokasi turun
+[] Cetak saat NAV tidak balas SO → gagal `NAV_SO_MISSING`; struk tidak keluar SO `-`
+
+### Stateless — diskon pending
+
+[x] Harga di bawah web → Cetak → pending, Bayar disabled, belum ship NAV
+[x] Web Approve Diskon → approved
+[x] Mobile cetak lagi → ship OK, SO ada, stock turun, Bayar aktif
+[x] Reject diskon → tidak bisa bayar sampai diperbaiki
+
+### Stateless — edit line setelah ship
+
+[x] Hapus/edit qty 1 line → undo shipment OK; bill belum done
+[x] Cetak ulang → SO baru / ship ulang valid
+
+### Stateless — bayar cash / EDC
+
+[x] Bayar Cash/EDC → `done=true`; INV PEMBELIAN 2x
+[x] Struk SO + SI; Subtotal + PPN 11% + Total cocok
+[x] NAV SI dari `WsPostInvoiceSO` docNo = SO
+
+### Midtrans (sandbox)
+
+Prasyarat: client + server sama-sama `SB-`, Production unchecked (jangan campur).
+
+[x] Bayar Midtrans → WebView Snap
+[x] Bayar sandbox lunas → bill `done`
+[x] `orderId` = SO dinormalisasi (bukan `POS-...`)
+[x] NAV SI + kwitansi SO+SI OK
+[x] Snap kedua bill sama → reuse token ATAU 409 sudah lunas
+
+### Midtrans — harus gagal (key campur)
+
+[x] midtrants outlet login belum di isi
+[] Client `SB-` + server production (atau sebaliknya) → tolak `MIDTRANS_KEY_ENV_MISMATCH`
+[] Centang Production + key `SB-` → tolak
+[] Uncheck Production + key production → tolak
+[x] Key valid create Snap sukses
+[x] Simpan key di Midtrans Config dan pakai
+
+### Void & WhatsApp
+
+[x] Web void invoice stateless sudah ship -> diNAV undo
+[x] Customer HP terisi → lunas → WA langsung (gagal jaringan tidak gagalkan bayar)
+
+### Offline outlet
+
+[x] Transaksi no internet mode outlet offline
+[] Cetak bill mode offline tanpa SO boleh (SO `-`); guard SO hanya stateless
+
+### Buffer operasional — harus gagal / pulih aman
+
+[x] Stok NAV 0 / kurang → Cetak Bill ditolak; tidak ship  
+[x] Midtrans lunas tapi SI NAV belum - retry/webhook - SI ada; jangan double charge
+[x] Tutup app saat Snap pending → buka lagi → lanjut / sync; tidak order dobel  
+[x] Bill `done` → cetak ulang kwitansi → SO+SI harusnya tetap

@@ -4,6 +4,7 @@ import Outlet from "../models/Outlet.model.js";
 import InventoryRefrensi from "../models/InventoryRefrensi.model.js";
 import Brand from "../models/brand.model.js";
 import mongoose from "mongoose";
+import { buildInvoiceOutletMatch } from "../utils/invoiceOutletFilter.js";
 const router = Router();
 
 //✅ Endpoint untuk mendapatkan data penjualan harian SalesPerson (kasir)
@@ -728,28 +729,12 @@ router.get("/simple-overview", async (req, res) => {
 
 router.get("/rangking-payment-method", async (req, res) => {
   try {
-    //outlet kirim kodeOutlet
-    const { startDate, endDate, transactionStatus, outlet } = req.query;
+    // outlet = kodeOutlet atau ObjectId (bukan prefix kodeInvoice penuh)
+    const { startDate, endDate, transactionStatus, outlet, outletId } =
+      req.query;
 
-    // Buat filter untuk query
-    const filter = {};
-
-    if (outlet != "all") {
-      filter.kodeInvoice = { $regex: `^${outlet}` };
-    }
-
-    // Filter tanggal berdasarkan createdAt
-    if (startDate || endDate) {
-      filter.createdAt = {};
-      if (startDate) {
-        filter.createdAt.$gte = new Date(startDate);
-      }
-      if (endDate) {
-        const endDateTime = new Date(endDate);
-        endDateTime.setHours(23, 59, 59, 999);
-        filter.createdAt.$lte = endDateTime;
-      }
-    }
+    const outletMatch = await buildInvoiceOutletMatch(outletId || outlet);
+    const filter = { ...outletMatch };
 
     // Filter berdasarkan transactionStatus
     if (transactionStatus && transactionStatus !== "all") {
@@ -764,9 +749,26 @@ router.get("/rangking-payment-method", async (req, res) => {
       }
     }
 
+    const pipeline = [{ $match: filter }];
+
+    // Tanggal efektif: tanggalBayar (lunas) fallback createdAt — penting untuk stateless
+    pipeline.push({
+      $addFields: {
+        effectiveDate: { $ifNull: ["$tanggalBayar", "$createdAt"] },
+      },
+    });
+    // Mobile sudah kirim start/end of day (ISO). Jangan setHours lagi di server
+    // (timezone server ≠ kasir → bill hilang dari ringkasan).
+    if (startDate || endDate) {
+      const dateMatch = {};
+      if (startDate) dateMatch.$gte = new Date(startDate);
+      if (endDate) dateMatch.$lte = new Date(endDate);
+      pipeline.push({ $match: { effectiveDate: dateMatch } });
+    }
+
     // Dapatkan data payment method Ranking yang sesuai filter
     const paymentMethodRanking = await Invoice.aggregate([
-      { $match: filter },
+      ...pipeline,
       {
         $group: {
           _id: "$paymentMethod", // group by paymentMethod
@@ -794,7 +796,11 @@ router.get("/rangking-payment-method", async (req, res) => {
         },
       },
       {
-        $unwind: "$paymentMethodInfo",
+        // Jangan drop Midtrans/method yang belum ada di koleksi paymentmethods
+        $unwind: {
+          path: "$paymentMethodInfo",
+          preserveNullAndEmptyArrays: true,
+        },
       },
       {
         $group: {
@@ -812,14 +818,35 @@ router.get("/rangking-payment-method", async (req, res) => {
           jumlahInvoice: "$paymentMethods.jumlahInvoice",
           totalSales: "$paymentMethods.totalSales",
           totalItems: "$paymentMethods.totalItems",
-          "paymentMethod.name": "$paymentMethods.paymentMethodInfo.name",
-          "paymentMethod.description":
-            "$paymentMethods.paymentMethodInfo.description",
-          "paymentMethod.icon": "$paymentMethods.paymentMethodInfo.icon",
+          "paymentMethod.name": {
+            $ifNull: [
+              "$paymentMethods.paymentMethodInfo.name",
+              "$paymentMethods._id",
+            ],
+          },
+          "paymentMethod.description": {
+            $ifNull: [
+              "$paymentMethods.paymentMethodInfo.description",
+              "$paymentMethods._id",
+            ],
+          },
+          "paymentMethod.icon":
+            "$paymentMethods.paymentMethodInfo.icon",
           percentage: {
-            $multiply: [
-              { $divide: ["$paymentMethods.totalSales", "$totalSalesOverall"] },
-              100,
+            $cond: [
+              { $gt: ["$totalSalesOverall", 0] },
+              {
+                $multiply: [
+                  {
+                    $divide: [
+                      "$paymentMethods.totalSales",
+                      "$totalSalesOverall",
+                    ],
+                  },
+                  100,
+                ],
+              },
+              0,
             ],
           },
         },
@@ -851,27 +878,11 @@ router.get("/rangking-payment-method", async (req, res) => {
 
 router.get("/end-of-day-by-sku", async (req, res) => {
   try {
-    const { startDate, endDate, transactionStatus, outlet } = req.query;
+    const { startDate, endDate, transactionStatus, outlet, outletId } =
+      req.query;
 
-    // Buat filter untuk query
-    const filter = {};
-
-if (outlet != "all") {
-      filter.kodeInvoice = { $regex: `^${outlet}` };
-    }
-    
-    // Filter tanggal berdasarkan createdAt
-    if (startDate || endDate) {
-      filter.createdAt = {};
-      if (startDate) {
-        filter.createdAt.$gte = new Date(startDate);
-      }
-      if (endDate) {
-        const endDateTime = new Date(endDate);
-        endDateTime.setHours(23, 59, 59, 999);
-        filter.createdAt.$lte = endDateTime;
-      }
-    }
+    const outletMatch = await buildInvoiceOutletMatch(outletId || outlet);
+    const filter = { ...outletMatch };
 
     // Filter berdasarkan transactionStatus
     if (transactionStatus && transactionStatus !== "all") {
@@ -886,9 +897,23 @@ if (outlet != "all") {
       }
     }
 
+    const pipeline = [{ $match: filter }];
+    pipeline.push({
+      $addFields: {
+        effectiveDate: { $ifNull: ["$tanggalBayar", "$createdAt"] },
+      },
+    });
+    // Mobile sudah kirim start/end of day (ISO). Jangan setHours lagi di server.
+    if (startDate || endDate) {
+      const dateMatch = {};
+      if (startDate) dateMatch.$gte = new Date(startDate);
+      if (endDate) dateMatch.$lte = new Date(endDate);
+      pipeline.push({ $match: { effectiveDate: dateMatch } });
+    }
+
     // Dapatkan data sku Ranking yang sesuai filter
     const skuRanking = await Invoice.aggregate([
-      { $match: filter },
+      ...pipeline,
       { $unwind: "$currentBill" },
       {
         $group: {

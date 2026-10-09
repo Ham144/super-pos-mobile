@@ -1,26 +1,19 @@
-import { createCurrentSmtpTransporter, getEffectiveSystemConfig } from "./systemConfig.js";
-
+/**
+ * Email SMTP dinonaktifkan — notifikasi pakai WhatsApp (Fonnte).
+ * Dipertahankan agar call-site lama tidak crash; selalu return error jelas.
+ */
 const emailSender = async ({ to, subject, html }) => {
   if (!to || !subject || !html) {
     return ["", "Gagal, diperlukan to subject dan html"];
   }
 
-  try {
-    const config = await getEffectiveSystemConfig();
-    const transporter = await createCurrentSmtpTransporter();
-
-    await transporter.sendMail({
-      from: config.EMAIL_USER,
-      to: to,
-      subject,
-      html,
-    });
-
-    return [true, false];
-  } catch (error) {
-    console.log(error);
-    return ["", `terjadi kesalahan ${JSON.stringify(error)}`];
-  }
+  console.warn(
+    "emailSender: SMTP dinonaktifkan. Gunakan WhatsApp untuk notifikasi.",
+  );
+  return [
+    "",
+    "Pengiriman email dinonaktifkan. Gunakan WhatsApp (WHATSAPP_API_KEY).",
+  ];
 };
 
 export default emailSender;

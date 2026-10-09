@@ -159,6 +159,8 @@ export const useBillOperations = ({
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const midtransFlowHandledRef = useRef(false);
   const midtransPollTimerRef = useRef(null);
+  /** Cegah double-tap / race Cetak Bill ↔ Bayar/Kwitansi sebelum loading state sempat set */
+  const printFlowInFlightRef = useRef(false);
 
   const { setLoadingPrinting } = useLoading();
   const { outlet } = useOutlet();
@@ -185,8 +187,11 @@ export const useBillOperations = ({
     );
   };
 
-  const resetMidtransPaymentState = () => {
-    midtransFlowHandledRef.current = false;
+  const resetMidtransPaymentState = ({ keepHandled = false } = {}) => {
+    // keepHandled: tutup/cancel harus tetap kunci race poll+WebView sampai startMidtransPayment berikutnya
+    if (!keepHandled) {
+      midtransFlowHandledRef.current = false;
+    }
     if (midtransPollTimerRef.current) {
       clearInterval(midtransPollTimerRef.current);
       midtransPollTimerRef.current = null;
@@ -394,14 +399,14 @@ export const useBillOperations = ({
         "Pembayaran Midtrans",
         error?.message || "Gagal menandai bill lunas di perangkat",
       );
-    } finally {
+      // Izinkan retry hanya jika mark lunas gagal; sukses tetap terkunci sampai start berikutnya
       midtransFlowHandledRef.current = false;
     }
   };
 
   const handleMidtransPaymentClose = () => {
     midtransFlowHandledRef.current = true;
-    resetMidtransPaymentState();
+    resetMidtransPaymentState({ keepHandled: true });
   };
 
   const handleMidtransNavigationStateChange = async (navState) => {
@@ -410,7 +415,7 @@ export const useBillOperations = ({
 
     if (isMidtransFailureUrl(url)) {
       midtransFlowHandledRef.current = true;
-      resetMidtransPaymentState();
+      resetMidtransPaymentState({ keepHandled: true });
       Alert.alert(
         "Pembayaran dibatalkan",
         "Midtrans membatalkan, menolak, atau melepaskan pembayaran ini.",
@@ -471,7 +476,7 @@ export const useBillOperations = ({
 
         if (isMidtransFailedStatus(status)) {
           midtransFlowHandledRef.current = true;
-          resetMidtransPaymentState();
+          resetMidtransPaymentState({ keepHandled: true });
           Alert.alert(
             "Pembayaran Midtrans",
             "Pembayaran Midtrans gagal, dibatalkan, atau kedaluwarsa.",
@@ -543,10 +548,32 @@ export const useBillOperations = ({
         }
       }
 
+      // Offline: wajib kirim mode offline agar BE tidak gate SO (stale stateless).
+      // Stateless: SO wajib ada dulu (cetak bill / ship) — order_id Midtrans = SO.
+      let midtransOutletId = outlet?._id || null;
+      let midtransOutletMode = outlet?.mode || null;
+      try {
+        const raw = await AsyncStorage.getItem("outlet");
+        const stored = raw ? JSON.parse(raw) : null;
+        midtransOutletId = midtransOutletId || stored?._id || null;
+        if (
+          midtransOutletMode === MODE_OUTLET.offline ||
+          stored?.mode === MODE_OUTLET.offline
+        ) {
+          midtransOutletMode = MODE_OUTLET.offline;
+        } else {
+          midtransOutletMode =
+            midtransOutletMode || stored?.mode || null;
+        }
+      } catch {
+        /* ignore */
+      }
+
       const transaction = await createMidtransPayment(
         _id,
         billSnapshot,
-        outlet?._id || null,
+        midtransOutletId,
+        midtransOutletMode,
       );
       if (!transaction?.redirectUrl)
         throw new Error("URL pembayaran Midtrans tidak tersedia");
@@ -661,13 +688,23 @@ export const useBillOperations = ({
           phone: customerPhone,
           alamat: customerAddress,
         }),
-        ...(futureVoucher?.length > 0 && customerEmail
+        ...(futureVoucher?.length > 0 && customerPhone
           ? { futureVoucher }
           : {}),
         paymentMethod,
         subTotal: cebelumDiskon,
         total: setelahDiskon,
-        sync: false,
+        // Offline: sync=true baru setelah dump sync-offline-mode.
+        // Stateless: invoice sudah di Mongo/NAV saat cetak-bill — jangan biarkan icon Sync abu-abu.
+        sync:
+          outlet?.mode === "stateless"
+            ? Boolean(
+                liveBill.navSalesOrderNo ||
+                  liveBill.navSalesInvoiceNo ||
+                  isPrintedCustomerBilling ||
+                  done,
+              )
+            : false,
         isChanged: true,
         done: done,
         catatans,
@@ -709,14 +746,47 @@ export const useBillOperations = ({
     }
   };
 
+  const loadDefaultPrinterConfig = async () => {
+    try {
+      const raw = await AsyncStorage.getItem("printerConfigs");
+      const multiConfig = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(multiConfig)) return { error: "corrupt", config: null };
+      return {
+        error: null,
+        config: multiConfig.find((c) => c.isDefault) || null,
+      };
+    } catch (error) {
+      return { error: "corrupt", config: null };
+    }
+  };
+
+  const markCustomerBillPrintedLocally = async () => {
+    setIsPrintedCustomerBilling(true);
+    await handleSimpanBillOffline({
+      isPrintedCustomerBilling: true,
+      done: done,
+      isPrintedKwitansi: isPrintedKwitansi,
+      tanggalBayar: tanggalBayar,
+    });
+  };
+
   //cetak bill customer
-  const handleCetakBill = async ({ fromResume = false }) => {
+  const handleCetakBill = async ({ fromResume = false } = {}) => {
     // Prevent multiple calls within 2 seconds
     const now = Date.now();
     if (now - lastPrintTimestamp < 2000) {
+      ToastAndroid?.show(
+        "Tunggu sebentar sebelum cetak lagi",
+        ToastAndroid.SHORT,
+      );
+      return;
+    }
+    if (printFlowInFlightRef.current) {
+      ToastAndroid?.show("Sedang memproses cetak…", ToastAndroid.SHORT);
       return;
     }
 
+    printFlowInFlightRef.current = true;
     setLastPrintTimestamp(now);
     setLoadingPrinting(true); // Set loading at the start
     if (!paymentMethod || !spg?.name) {
@@ -726,16 +796,21 @@ export const useBillOperations = ({
       );
       setIsShowPaymentMethodModal(true);
       setHandleCetakBillContinueFlow(true); //buat ingatin lanjutkan flow
+      printFlowInFlightRef.current = false;
       setLoadingPrinting(false); // Reset loading before return
       return;
     }
 
+    // true setelah API cetak-bill (ship / Midtrans pending) sukses — Bayar jangan terkunci walau printer gagal
+    let markedPrintedAfterNav = false;
+
     try {
       if (futureVoucher?.length > 0) {
-        if (!customerEmail && !fromResume) {
+        // Customer.model: name + phone (bukan email)
+        if ((!customerPhone || !customerName) && !fromResume) {
           setCustomerDialogPurpose(enumCustomerDialog.VOUCHER);
           setTitleForCustomerFormModal(
-            "Customer Mendapatkan Voucher, Email perlu Diisi Untuk Menyimpan Voucher  (boleh batal untuk menghapus voucher)",
+            "Customer mendapat voucher — isi nama & telepon (boleh batal untuk menghapus voucher)",
           );
           setHandleCetakBillContinueFlow(true); //buat ingatin lanjutkan flow
           setLoadingPrinting(false); // Reset loading before return
@@ -784,6 +859,7 @@ export const useBillOperations = ({
       });
       if (!salesPerson) {
         alert("Sales person tidak boleh kosong");
+        setLoadingPrinting(false);
         return;
       }
       const bill = {
@@ -821,10 +897,14 @@ export const useBillOperations = ({
       }
 
       // --- outlet.mode === "stateless": NAV ship (or pending discount) ---
-      // offline mode keeps the existing local-only path below.
-      // Sudah ter-ship & belum di-undo → cukup cetak ulang; ship lagi = SO dobel & stok NAV terpotong dua kali
+      // Skip API hanya jika SO ada DAN masih dianggap tercetak (bill belum diubah).
+      // Setelah edit harga/qty, isPrinted di-reset → wajib hit API lagi (discount gate + ship).
+      // Jangan pakai SO saja: undo/edit sering meninggalkan navSalesOrderNo → gate terlewati.
+      // Midtrans awaiting: isPrinted true tapi SO null → tetap hit API.
+      const liveBillState = useCurrentBill.getState();
       const alreadyShipped = Boolean(
-        useCurrentBill.getState().isPrintedCustomerBilling,
+        liveBillState.navSalesOrderNo &&
+          liveBillState.isPrintedCustomerBilling,
       );
       if (outlet?.mode === "stateless" && !alreadyShipped) {
         if (!isOnline) {
@@ -859,40 +939,36 @@ export const useBillOperations = ({
             outlet?._id || null,
           );
 
-          if (navResult?.action === "pending_discount_approval") {
-            useCurrentBill.getState().setDiscountApprovalStatus("pending");
-            await handleSimpanBillOffline({
-              isPrintedCustomerBilling: false,
-              done: false,
-              isPrintedKwitansi: false,
-              tanggalBayar: tanggalBayar,
-            });
+          const discountStatus =
+            navResult?.invoice?.discountApprovalStatus || "none";
+          useCurrentBill.getState().setDiscountApprovalStatus(discountStatus);
 
-            Alert.alert(
-              "Menunggu Approve Diskon",
-              "Diskon membuat harga di bawah harga web. Minta admin approve di web (menu Invoices), lalu tekan Cetak Bill (Customer) lagi. Bayar dikunci sampai disetujui.",
-            );
-            setLoadingPrinting(false);
-            return;
+          // Ship OK (atau already_shipped) → SO di bill; Libraries refetch stok
+          if (navResult?.action === "shipped") {
+            useLiveStockRevision.getState().bumpLiveStock();
           }
-
-          useCurrentBill
-            .getState()
-            .setDiscountApprovalStatus(
-              navResult?.invoice?.discountApprovalStatus || "none",
-            );
-
-          // Ship OK → stok NAV berubah; Libraries harus refetch (no cache)
-          useLiveStockRevision.getState().bumpLiveStock();
 
           const soNo =
             navResult?.invoice?.navSalesOrderNo ||
             (navResult?.soap?.returnValue
               ? String(navResult.soap.returnValue).split(";")[0].trim()
-              : null);
+              : null) ||
+            useCurrentBill.getState().navSalesOrderNo ||
+            null;
           if (soNo) {
             useCurrentBill.getState().setNavSalesOrderNo(soNo);
             bill.navSalesOrderNo = soNo;
+          }
+
+          // Sync cetak lokal; Bayar tetap dikunci di UI jika discountStatus === pending
+          await markCustomerBillPrintedLocally();
+          markedPrintedAfterNav = true;
+
+          if (discountStatus === "pending") {
+            ToastAndroid?.show(
+              "Bill tercetak. Menunggu approve diskon admin sebelum bayar.",
+              ToastAndroid.LONG,
+            );
           }
         } catch (error) {
           const msg =
@@ -907,25 +983,60 @@ export const useBillOperations = ({
       }
 
       if (isOnline) {
-        const multiConfig = JSON.parse(
-          await AsyncStorage.getItem("printerConfigs"),
-        );
-        const config = multiConfig?.find((config) => config.isDefault);
-        if (
-          !config?.tipePrinter ||
-          !config?.ipPrinter ||
-          !config?.portPrinter
-        ) {
-          Platform.OS === "android" || Platform.OS === "ios"
-            ? Alert.alert("Config printer belum lengkap")
-            : alert("Config printer belum lengkap");
-          setLoadingPrinting(false); // Reset loading before return
+        const { error: printerConfigError, config } =
+          await loadDefaultPrinterConfig();
+        const printerReady =
+          config?.tipePrinter && config?.ipPrinter && config?.portPrinter;
+
+        if (printerConfigError || !printerReady) {
+          if (markedPrintedAfterNav) {
+            Alert.alert(
+              "Config printer belum lengkap",
+              "Bill sudah dicatat (siap bayar). Perbaiki printer lalu cetak ulang jika perlu.",
+            );
+            setLoadingPrinting(false);
+            return;
+          }
+
+          const continueWithoutPrint = async () => {
+            await markCustomerBillPrintedLocally();
+            ToastAndroid?.show(
+              "Transaksi dilanjutkan tanpa cetak bill",
+              ToastAndroid.SHORT,
+            );
+          };
+
+          if (Platform.OS === "android" || Platform.OS === "ios") {
+            Alert.alert(
+              "Config printer belum lengkap",
+              "Tetap lanjutkan transaksi tanpa cetak?",
+              [
+                { text: "Batal", style: "cancel" },
+                { text: "Lanjutkan", onPress: continueWithoutPrint },
+              ],
+            );
+          } else if (Platform.OS === "web") {
+            if (
+              window.confirm(
+                "Config printer belum lengkap. Tetap lanjutkan transaksi tanpa cetak?",
+              )
+            ) {
+              await continueWithoutPrint();
+            }
+          } else {
+            Alert.alert("Config printer belum lengkap");
+          }
+          setLoadingPrinting(false);
           return;
         }
 
         try {
           const time = excactTimeString();
-          if (!bill?.customer?.name) {
+          // Customer wajib hanya mode stateless (NAV Sell-to). Offline: printer pakai fallback.
+          if (
+            outlet?.mode === MODE_OUTLET.stateless &&
+            !bill?.customer?.name
+          ) {
             Alert.alert(
               "Customer diperlukan",
               "Isi customer di bill, atau set Default Customer Name di konfigurasi outlet (SOAP NAV).",
@@ -938,38 +1049,39 @@ export const useBillOperations = ({
             bill,
             time,
             outlet,
-            !isPrintedCustomerBilling,
+            !isPrintedCustomerBilling && !markedPrintedAfterNav,
           );
           // Jika berhasil cetak
-          await handleSimpanBillOffline({
-            isPrintedCustomerBilling: true,
-            done: done,
-            isPrintedKwitansi: isPrintedKwitansi,
-            tanggalBayar: tanggalBayar,
-          });
-          setIsPrintedCustomerBilling(true);
+          await markCustomerBillPrintedLocally();
           console.log("berhasil printCetakBillCustomer tanpa masalah");
         } catch (error) {
           console.log(error);
-          // Tampilkan dialog konfirmasi
-          if (Platform.OS === "android" || Platform.OS === "ios") {
+          if (markedPrintedAfterNav) {
+            // NAV/API sudah OK — jangan kunci Bayar; cukup beri tahu printer gagal
+            if (Platform.OS === "android" || Platform.OS === "ios") {
+              Alert.alert(
+                "Gagal Cetak Bill",
+                "Bill sudah dicatat (siap bayar), tapi printer gagal: " +
+                  (error.message || "error"),
+              );
+            } else if (Platform.OS === "web") {
+              alert(
+                "Bill sudah dicatat (siap bayar), tapi printer gagal: " +
+                  (error.message || "error"),
+              );
+            }
+          } else if (Platform.OS === "android" || Platform.OS === "ios") {
             Alert.alert(
               "Gagal Cetak Bill",
-              "Terjadi kesalahan mencetak bill, tetap lanjutkan transaksi?",
+              "Terjadi kesalahan mencetak bill: " +
+                (error.message || "error") +
+                ". Tetap lanjutkan transaksi?",
               [
-                {
-                  text: "Batal",
-                  style: "cancel",
-                },
+                { text: "Batal", style: "cancel" },
                 {
                   text: "Lanjutkan",
                   onPress: async () => {
-                    setIsPrintedCustomerBilling(true);
-                    await handleSimpanBillOffline({
-                      isPrintedCustomerBilling: true,
-                      done: done,
-                      isPrintedKwitansi: isPrintedKwitansi,
-                    });
+                    await markCustomerBillPrintedLocally();
                     ToastAndroid?.show(
                       "Transaksi dilanjutkan tanpa cetak bill",
                       ToastAndroid.SHORT,
@@ -983,12 +1095,7 @@ export const useBillOperations = ({
               "Terjadi kesalahan mencetak bill, tetap lanjutkan transaksi?",
             );
             if (shouldContinue) {
-              setIsPrintedCustomerBilling(true);
-              await handleSimpanBillOffline({
-                isPrintedCustomerBilling: true,
-                done: done,
-                isPrintedKwitansi: isPrintedKwitansi,
-              });
+              await markCustomerBillPrintedLocally();
               ToastAndroid?.show(
                 "Transaksi dilanjutkan tanpa cetak bill",
                 ToastAndroid.SHORT,
@@ -1004,12 +1111,7 @@ export const useBillOperations = ({
             {
               text: "Anggap sudah cetak",
               onPress: async () => {
-                setIsPrintedCustomerBilling(true);
-                await handleSimpanBillOffline({
-                  isPrintedCustomerBilling: true,
-                  done: done,
-                  isPrintedKwitansi: isPrintedKwitansi,
-                });
+                await markCustomerBillPrintedLocally();
                 ToastAndroid?.show(
                   "Transaksi dilanjutkan tanpa cetak bill",
                   ToastAndroid.SHORT,
@@ -1022,12 +1124,7 @@ export const useBillOperations = ({
             "Offline. Tidak bisa cetak bill saat offline. Anggap sudah cetak?",
           );
           if (anggapSudahCetak) {
-            setIsPrintedCustomerBilling(true);
-            await handleSimpanBillOffline({
-              isPrintedCustomerBilling: true,
-              done: done,
-              isPrintedKwitansi: isPrintedKwitansi,
-            });
+            await markCustomerBillPrintedLocally();
             ToastAndroid?.show(
               "Transaksi dilanjutkan tanpa cetak bill",
               ToastAndroid.SHORT,
@@ -1038,8 +1135,13 @@ export const useBillOperations = ({
     } catch (error) {
       console.error("Error umum:", error);
 
-      // Tampilkan dialog konfirmasi untuk melanjutkan transaksi meskipun gagal cetak
-      if (Platform.OS === "android" || Platform.OS === "ios") {
+      if (markedPrintedAfterNav) {
+        // State lokal sudah printed — jangan tanya ulang / overwrite field salah
+        ToastAndroid?.show(
+          "Bill sudah dicatat. Periksa printer jika cetak gagal.",
+          ToastAndroid.LONG,
+        );
+      } else if (Platform.OS === "android" || Platform.OS === "ios") {
         Alert.alert(
           "Terjadi kesalahan saat mencetak bill",
           "Tetap lanjutkan transaksi?",
@@ -1048,12 +1150,7 @@ export const useBillOperations = ({
             {
               text: "Lanjutkan",
               onPress: async () => {
-                setIsPrintedCustomerBilling(true);
-                await handleSimpanBillOffline({
-                  isPrintedCustomerBilling: true,
-                  done: done,
-                  isPrintedKwitansi: isPrintedCustomerBilling,
-                });
+                await markCustomerBillPrintedLocally();
                 ToastAndroid?.show(
                   "Transaksi dilanjutkan tanpa cetak bill",
                   ToastAndroid.SHORT,
@@ -1067,12 +1164,7 @@ export const useBillOperations = ({
           "Terjadi kesalahan saat mencetak bill. Tetap lanjutkan transaksi?",
         );
         if (shouldContinue) {
-          setIsPrintedCustomerBilling(true);
-          await handleSimpanBillOffline({
-            isPrintedCustomerBilling: isPrintedCustomerBilling,
-            done: done,
-            isPrintedKwitansi: isPrintedKwitansi,
-          });
+          await markCustomerBillPrintedLocally();
           ToastAndroid?.show(
             "Transaksi dilanjutkan tanpa cetak bill",
             ToastAndroid.SHORT,
@@ -1080,30 +1172,97 @@ export const useBillOperations = ({
         }
       }
     } finally {
+      printFlowInFlightRef.current = false;
       setLoadingPrinting(false); // Always reset loading at the end
     }
   };
 
+  /** Lunas tanpa cetak kwitansi — stateless: stok via NAV, jangan touch inventori lokal. */
+  const finalizePaidWithoutKwitansiPrint = async ({
+    forcePrintedBilling = true,
+    tanggalBayarOverride,
+    nomorTransaksiOverride,
+  } = {}) => {
+    if (outlet?.mode !== "stateless") {
+      const updateResult = await updateInventoryAndStats();
+      if (!updateResult) {
+        console.warn(
+          "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
+        );
+      }
+    }
+
+    setDone(true);
+    await handleSimpanBillOffline({
+      isPrintedCustomerBilling: forcePrintedBilling
+        ? true
+        : isPrintedCustomerBilling,
+      isPrintedKwitansi: false,
+      done: true,
+      tanggalBayar:
+        tanggalBayarOverride || tanggalBayar || new Date().toISOString(),
+      nomorTransaksi: nomorTransaksiOverride || nomorTransaksi,
+    });
+  };
+
   //cetak kwitansi, setelah cetak kwitansi maka langsung sync
   const handleCetaKuitansi_offlineBayar = async ({ paymentReference } = {}) => {
+    if (printFlowInFlightRef.current) {
+      ToastAndroid?.show("Sedang memproses transaksi…", ToastAndroid.SHORT);
+      return;
+    }
+    printFlowInFlightRef.current = true;
+
     try {
+      const discountStatus =
+        useCurrentBill.getState().discountApprovalStatus || "none";
+      if (
+        !done &&
+        outlet?.mode === "stateless" &&
+        (discountStatus === "pending" || discountStatus === "rejected")
+      ) {
+        Alert.alert(
+          discountStatus === "pending"
+            ? "Menunggu Approve Diskon"
+            : "Diskon Ditolak",
+          discountStatus === "pending"
+            ? "Bill menunggu approve admin. Tidak bisa bayar sebelum disetujui."
+            : "Diskon ditolak admin. Bill sudah di-void — buat transaksi baru.",
+        );
+        return;
+      }
+
       if (!done && !paymentReference && (await isMidtransPaymentMethod())) {
+        const printed =
+          isPrintedCustomerBilling ||
+          useCurrentBill.getState().isPrintedCustomerBilling;
+        if (!printed) {
+          Alert.alert(
+            "Cetak Bill dulu",
+            "Untuk Midtrans, cetak Bill Customer terlebih dahulu sebelum bayar.",
+          );
+          return;
+        }
         await startMidtransPayment();
         return;
       }
 
       if (isOnline) {
-        const multiConfig = JSON.parse(
-          await AsyncStorage.getItem("printerConfigs"),
-        );
-        const config = multiConfig?.find((config) => config.isDefault);
+        const { error: printerConfigError, config } =
+          await loadDefaultPrinterConfig();
         if (
+          printerConfigError ||
           !config?.tipePrinter ||
           !config?.ipPrinter ||
           !config?.portPrinter
         ) {
           Platform.OS === "android" || Platform.OS === "ios"
-            ? Alert.alert("Config printer belum lengkap")
+            ? Alert.alert(
+                "Config printer belum lengkap",
+                printerConfigError
+                  ? "Data konfigurasi printer rusak. Simpan ulang di pengaturan printer."
+                  : undefined,
+              )
             : alert("Config printer belum lengkap");
           return;
         }
@@ -1193,8 +1352,26 @@ export const useBillOperations = ({
           // Cetak kwitansi
           setLoadingPrinting(true);
 
-          // Stateless: post invoice to NAV before printing receipt
-          if (outlet?.mode === "stateless" && !done) {
+          const livePaid = useCurrentBill.getState();
+          // Midtrans complete sudah mark lunas (+ sering sudah bayarStateless).
+          // Jangan pakai closure `done` (masih false) → dobel post / error palsu.
+          const alreadyPaid =
+            Boolean(done) ||
+            Boolean(paymentReference) ||
+            Boolean(livePaid.done) ||
+            Boolean(livePaid.navSalesInvoiceNo);
+
+          // Sync SO/SI terbaru ke objek bill untuk struk
+          bill.navSalesOrderNo =
+            livePaid.navSalesOrderNo || bill.navSalesOrderNo || null;
+          bill.navSalesInvoiceNo =
+            livePaid.navSalesInvoiceNo || bill.navSalesInvoiceNo || null;
+          if (paymentReference) {
+            bill.nomorTransaksi = paymentReference;
+          }
+
+          // Stateless: post invoice NAV hanya jika belum lunas
+          if (outlet?.mode === "stateless" && !alreadyPaid) {
             try {
               const bayarResult = await bayarStateless({
                 invoiceId: _id,
@@ -1209,15 +1386,23 @@ export const useBillOperations = ({
                 (bayarResult?.soap?.returnValue
                   ? String(bayarResult.soap.returnValue).split(";")[0].trim()
                   : null);
+              const soNo =
+                bayarResult?.invoice?.navSalesOrderNo ||
+                bayarResult?.soap?.documentNo ||
+                useCurrentBill.getState().navSalesOrderNo ||
+                null;
+              if (soNo) {
+                useCurrentBill.getState().setNavSalesOrderNo(soNo);
+                bill.navSalesOrderNo = soNo;
+              }
               if (siNo) {
                 useCurrentBill.getState().setNavSalesInvoiceNo(siNo);
                 bill.navSalesInvoiceNo = siNo;
               }
-              if (bayarResult?.invoice?.navSalesOrderNo) {
-                useCurrentBill
-                  .getState()
-                  .setNavSalesOrderNo(bayarResult.invoice.navSalesOrderNo);
-                bill.navSalesOrderNo = bayarResult.invoice.navSalesOrderNo;
+              if (bayarResult?.soap?.returnValue || bayarResult?.invoice?.navInvoiceReturnValue) {
+                bill.navInvoiceReturnValue =
+                  bayarResult?.invoice?.navInvoiceReturnValue ||
+                  bayarResult?.soap?.returnValue;
               }
             } catch (navErr) {
               const msg =
@@ -1240,58 +1425,69 @@ export const useBillOperations = ({
             }
           }
 
-          // Jika sudah done (sudah dibayar), hanya cetak kwitansi saja
-          if (done) {
+          // Persist flag kwitansi selalu (reprint / Midtrans lunas / bayar pertama)
+          const isTotallySuccessful = await handleSimpanBillOffline({
+            isPrintedCustomerBilling: true,
+            isPrintedKwitansi: true,
+            done: true,
+            tanggalBayar: tanggalBayar || new Date().toISOString(),
+            nomorTransaksi: paymentReference || nomorTransaksi,
+          });
+
+          if (isTotallySuccessful) {
+            // Inventori lokal hanya mode offline & bayar pertama (bukan reprint)
+            if (!alreadyPaid && outlet?.mode !== "stateless") {
+              const updateResult = await updateInventoryAndStats();
+              if (!updateResult) {
+                console.warn(
+                  "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
+                );
+              }
+            }
+
+            setDone(true);
+            setIsPrintedCustomerBilling(true);
+            setIsPrintedKwitansi(true);
+
             ToastAndroid?.show(
-              "Kwitansi berhasil dicetak ulang",
+              alreadyPaid && done
+                ? "Kwitansi berhasil dicetak ulang"
+                : "Kwitansi berhasil dicetak",
               ToastAndroid.SHORT,
             );
-          } else {
-            // Simpan bill dengan status baru - kwitansi berhasil dicetak
-            const isTotallySuccessful = await handleSimpanBillOffline({
-              isPrintedCustomerBilling: isPrintedCustomerBilling,
-              isPrintedKwitansi: true,
-              done: true,
-              tanggalBayar: tanggalBayar || new Date().toISOString(),
-              nomorTransaksi: paymentReference || nomorTransaksi,
-            });
-
-            if (isTotallySuccessful) {
-              // Offline mode: update local inventaris. Stateless: stock already via NAV ship.
-              if (outlet?.mode !== "stateless") {
-                const updateResult = await updateInventoryAndStats();
-                if (!updateResult) {
-                  console.warn(
-                    "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
-                  );
-                }
-              }
-
-              setDone(true);
-              setIsPrintedKwitansi(true);
-
-              ToastAndroid?.show(
-                "Kwitansi berhasil dicetak",
-                ToastAndroid.SHORT,
-              );
-              // Offline auto-sync only — never syncMobileRoute for stateless
-              if (
-                outlet?.mode !== "stateless" &&
-                autoSyncSetelahKwitansiPertama
-              ) {
-                await handleSinkronisasi();
-                ToastAndroid?.show("Auto sync berhasil", ToastAndroid.SHORT);
-                clearSale();
-              }
-              setLoadingPrinting(false);
+            // Offline auto-sync only — never syncMobileRoute for stateless
+            if (
+              !alreadyPaid &&
+              outlet?.mode !== "stateless" &&
+              autoSyncSetelahKwitansiPertama
+            ) {
+              await handleSinkronisasi();
+              ToastAndroid?.show("Auto sync berhasil", ToastAndroid.SHORT);
+              clearSale();
             }
+            setLoadingPrinting(false);
           }
         } catch (error) {
-          // Jika sudah done (sudah dibayar), kita tidak perlu melakukan update lagi
-          if (done) {
+          const printMsg =
+            error?.response?.data?.message ||
+            error?.message ||
+            "printer/error";
+          const liveDone = useCurrentBill.getState().done;
+          // Reprint (sudah done sebelum tekan tombol): tampilkan error printer asli
+          if (done && !paymentReference) {
+            console.warn("Cetak ulang kwitansi gagal:", printMsg, error);
+            Alert.alert(
+              "Cetak Ulang Kwitansi Gagal",
+              String(printMsg),
+            );
+            return;
+          }
+          // Baru lunas (Midtrans / bayar pertama): gagal printer ≠ gagal bayar
+          if (liveDone || paymentReference) {
+            console.warn("Kwitansi gagal setelah lunas:", printMsg, error);
             ToastAndroid?.show(
-              "Gagal mencetak ulang kwitansi",
-              ToastAndroid.SHORT,
+              `Pembayaran berhasil. Kwitansi gagal: ${printMsg}`,
+              ToastAndroid.LONG,
             );
             return;
           }
@@ -1311,25 +1507,12 @@ export const useBillOperations = ({
                   text: "Lanjutkan",
                   onPress: async () => {
                     try {
-                      // Update inventaris dan statistik
-                      const updateResult = await updateInventoryAndStats();
-                      if (!updateResult) {
-                        console.warn(
-                          "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
-                        );
-                      }
-
-                      // Set status transaksi
-                      setDone(true);
-
-                      // Simpan bill dengan status baru - kwitansi belum dicetak
-                      await handleSimpanBillOffline({
-                        isPrintedCustomerBilling: true,
-                        isPrintedKwitansi: false,
-                        done: true,
-                        tanggalBayar: tanggalBayar || new Date().toISOString(), // Tambahkan tanggalBayar saat pembayaran
+                      await finalizePaidWithoutKwitansiPrint({
+                        forcePrintedBilling: true,
+                        tanggalBayarOverride:
+                          tanggalBayar || new Date().toISOString(),
+                        nomorTransaksiOverride: paymentReference || nomorTransaksi,
                       });
-
                       ToastAndroid?.show(
                         "Transaksi selesai tanpa cetak kwitansi",
                         ToastAndroid.SHORT,
@@ -1351,25 +1534,11 @@ export const useBillOperations = ({
             );
             if (shouldContinue) {
               try {
-                // Update inventaris dan statistik
-                const updateResult = await updateInventoryAndStats();
-                if (!updateResult) {
-                  console.warn(
-                    "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
-                  );
-                }
-
-                // Set status transaksi
-                setDone(true);
-
-                // Simpan bill dengan status baru - kwitansi belum dicetak
-                await handleSimpanBillOffline({
-                  isPrintedCustomerBilling,
-                  isPrintedKwitansi: false, // Tetap false karena kwitansi gagal dicetak
-                  done: true,
-                  tanggalBayar: new Date().toISOString(), // Tambahkan tanggalBayar saat pembayaran
+                await finalizePaidWithoutKwitansiPrint({
+                  forcePrintedBilling: true,
+                  tanggalBayarOverride: new Date().toISOString(),
+                  nomorTransaksiOverride: paymentReference || nomorTransaksi,
                 });
-
                 ToastAndroid?.show(
                   "Transaksi selesai tanpa cetak kwitansi",
                   ToastAndroid.SHORT,
@@ -1381,8 +1550,6 @@ export const useBillOperations = ({
                   ToastAndroid.SHORT,
                 );
               }
-            } else {
-              alert("Transaksi selesai tanpa cetak kwitansi");
             }
           }
         } finally {
@@ -1390,6 +1557,14 @@ export const useBillOperations = ({
         }
         // Jika offline
       } else {
+        if (outlet?.mode === "stateless") {
+          Alert.alert(
+            "Offline",
+            "Outlet mode stateless membutuhkan koneksi untuk bayar/kwitansi (NAV).",
+          );
+          return;
+        }
+
         // Jika sudah done (sudah dibayar), tampilkan pesan bahwa tidak bisa cetak
         if (done) {
           Platform.OS === "android" || Platform.OS === "ios"
@@ -1433,20 +1608,17 @@ export const useBillOperations = ({
               text: "Simpan untuk dikirim saat online",
               onPress: async () => {
                 try {
-                  // Ambil kwitansi tertunda yang sudah ada
                   const kwitansiTertundaStr =
                     await AsyncStorage.getItem("kwitansiTertunda");
                   const kwitansiTertunda = kwitansiTertundaStr
                     ? JSON.parse(kwitansiTertundaStr)
                     : [];
 
-                  // Cek apakah kwitansi sudah ada
                   const isKwitansiExists = kwitansiTertunda.some(
                     (item) => item._id === _id,
                   );
 
                   if (!isKwitansiExists) {
-                    // Tambahkan kwitansi baru
                     kwitansiTertunda.push(kwitansiData);
                     await AsyncStorage.setItem(
                       "kwitansiTertunda",
@@ -1454,22 +1626,8 @@ export const useBillOperations = ({
                     );
                   }
 
-                  // Update inventaris dan statistik
-                  const updateResult = await updateInventoryAndStats();
-                  if (!updateResult) {
-                    console.warn(
-                      "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
-                    );
-                  }
-
-                  // Set status transaksi
-                  setDone(true);
-
-                  // Simpan bill dengan status baru - kwitansi belum dicetak karena offline
-                  await handleSimpanBillOffline({
-                    isPrintedCustomerBilling,
-                    isPrintedKwitansi: false, // Tetap false karena offline
-                    done: true,
+                  await finalizePaidWithoutKwitansiPrint({
+                    forcePrintedBilling: Boolean(isPrintedCustomerBilling),
                   });
 
                   ToastAndroid?.show(
@@ -1489,24 +1647,9 @@ export const useBillOperations = ({
               text: "Anggap sudah cetak",
               onPress: async () => {
                 try {
-                  // Update inventaris dan statistik
-                  const updateResult = await updateInventoryAndStats();
-                  if (!updateResult) {
-                    console.warn(
-                      "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
-                    );
-                  }
-
-                  // Set status transaksi
-                  setDone(true);
-
-                  // Simpan bill dengan status baru - kwitansi belum dicetak
-                  await handleSimpanBillOffline({
-                    isPrintedCustomerBilling,
-                    isPrintedKwitansi: false, // Tetap false karena offline
-                    done: true,
+                  await finalizePaidWithoutKwitansiPrint({
+                    forcePrintedBilling: Boolean(isPrintedCustomerBilling),
                   });
-
                   ToastAndroid?.show("Transaksi selesai", ToastAndroid.SHORT);
                 } catch (err) {
                   console.error("Error saat menyelesaikan transaksi:", err);
@@ -1524,20 +1667,17 @@ export const useBillOperations = ({
           );
           if (action) {
             try {
-              // Ambil kwitansi tertunda yang sudah ada
               const kwitansiTertundaStr =
                 await AsyncStorage.getItem("kwitansiTertunda");
               const kwitansiTertunda = kwitansiTertundaStr
                 ? JSON.parse(kwitansiTertundaStr)
                 : [];
 
-              // Cek apakah kwitansi sudah ada
               const isKwitansiExists = kwitansiTertunda.some(
                 (item) => item._id === _id,
               );
 
               if (!isKwitansiExists) {
-                // Tambahkan kwitansi baru
                 kwitansiTertunda.push(kwitansiData);
                 await AsyncStorage.setItem(
                   "kwitansiTertunda",
@@ -1545,23 +1685,8 @@ export const useBillOperations = ({
                 );
               }
 
-              // Update inventaris dan statistik
-              const updateResult = await updateInventoryAndStats();
-              if (!updateResult) {
-                ToastAndroid?.show(
-                  "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
-                  ToastAndroid?.SHORT,
-                );
-              }
-
-              // Set status transaksi
-              setDone(true);
-
-              // Simpan bill dengan status baru - kwitansi belum dicetak karena offline
-              await handleSimpanBillOffline({
-                isPrintedCustomerBilling,
-                isPrintedKwitansi: false, // Tetap false karena offline
-                done: true,
+              await finalizePaidWithoutKwitansiPrint({
+                forcePrintedBilling: Boolean(isPrintedCustomerBilling),
               });
 
               ToastAndroid?.show(
@@ -1578,27 +1703,10 @@ export const useBillOperations = ({
               setLoadingPrinting(false);
             }
           } else {
-            // Jika user memilih "Anggap sudah cetak"
             try {
-              // Update inventaris dan statistik
-              const updateResult = await updateInventoryAndStats();
-              if (!updateResult) {
-                ToastAndroid?.show(
-                  "Beberapa data inventaris atau statistik mungkin tidak diperbarui dengan benar",
-                  ToastAndroid?.SHORT,
-                );
-              }
-
-              // Set status transaksi
-              setDone(true);
-
-              // Simpan bill dengan status baru - kwitansi belum dicetak
-              await handleSimpanBillOffline({
-                isPrintedCustomerBilling,
-                isPrintedKwitansi: false, // Tetap false karena offline
-                done: true,
+              await finalizePaidWithoutKwitansiPrint({
+                forcePrintedBilling: Boolean(isPrintedCustomerBilling),
               });
-
               ToastAndroid?.show("Transaksi selesai", ToastAndroid.SHORT);
             } catch (err) {
               console.error("Error saat menyelesaikan transaksi:", err);
@@ -1617,6 +1725,7 @@ export const useBillOperations = ({
         ToastAndroid.SHORT,
       );
     } finally {
+      printFlowInFlightRef.current = false;
       setLoadingPrinting(false);
     }
   };
@@ -1984,17 +2093,21 @@ export const useBillOperations = ({
   const handleCetakHelper = async () => {
     try {
       if (isOnline) {
-        const multiConfig = JSON.parse(
-          await AsyncStorage.getItem("printerConfigs"),
-        );
-        const config = multiConfig?.find((config) => config.isDefault);
+        const { error: printerConfigError, config } =
+          await loadDefaultPrinterConfig();
         if (
+          printerConfigError ||
           !config?.tipePrinter ||
           !config?.ipPrinter ||
           !config?.portPrinter
         ) {
           Platform.OS === "android" || Platform.OS === "ios"
-            ? Alert.alert("Config printer belum lengkap")
+            ? Alert.alert(
+                "Config printer belum lengkap",
+                printerConfigError
+                  ? "Data konfigurasi printer rusak. Simpan ulang di pengaturan printer."
+                  : undefined,
+              )
             : alert("Config printer belum lengkap");
           return;
         }

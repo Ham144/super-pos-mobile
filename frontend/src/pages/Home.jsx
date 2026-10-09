@@ -2,6 +2,7 @@ import React, { useState, useCallback, useMemo, lazy, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import MenuNavigation from "../components/MenuNavigation";
 import { APP_NAME, mockPages, APP_DESC } from "../api/constant";
+import todoMd from "../../todo.md?raw";
 import {
   Search,
   ShoppingCart,
@@ -25,6 +26,7 @@ import {
   MessageCircle,
   Network,
   CreditCard,
+  ListTodo,
 } from "lucide-react";
 
 const DashboardPreview = lazy(() => import("../components/DashboardPreview"));
@@ -482,6 +484,20 @@ const Home = () => {
               <QuickAccessCards />
               <ToolsAndResources />
             </Suspense>
+
+            <div className="mb-12 mt-8">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="p-2 bg-gradient-to-br from-slate-700 to-slate-900 rounded-lg shadow">
+                  <ListTodo className="w-5 h-5 text-white" />
+                </div>
+                <h2 className="text-xl font-bold text-gray-800">
+                  TODO / Change log
+                </h2>
+              </div>
+              <pre className="bg-white border border-slate-200 rounded-2xl p-4 text-xs text-slate-700 font-mono whitespace-pre-wrap overflow-x-auto leading-relaxed max-h-[32rem] overflow-y-auto">
+                {todoMd.trim()}
+              </pre>
+            </div>
 
             <div className="bg-gradient-to-br from-blue-600 to-blue-700 rounded-2xl shadow-xl p-8 text-white mt-4">
               <div className="flex flex-col md:flex-row items-center justify-between gap-6">

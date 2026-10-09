@@ -8,6 +8,7 @@ import { useOnlineSync } from "../hooks/useOnlineSync.js";
 import * as Updates from "expo-updates";
 import { environment } from "../constant.js";
 import { applyServerSession } from "../utils/reconcileOutletSession.js";
+import { hydrateStatelessBillsFromServer } from "../utils/statelessBills.js";
 
 export default function Index() {
   const [isAuthenticated, setIsAuthenticated] = useState(null);
@@ -31,65 +32,83 @@ export default function Index() {
     checkAndApplyUpdates();
   }, []);
 
+  const clearLocalAuth = async () => {
+    try {
+      await AsyncStorage.multiRemove(["token", "userInfo", "outlet"]);
+    } catch (_) {
+      /* ignore */
+    }
+    setIsAuthenticated(false);
+  };
+
   useEffect(() => {
     const checkAuthStatus = async () => {
       try {
         const token = await AsyncStorage.getItem("token");
-        setIsAuthenticated(!!token);
-        if (token) {
-          if (isOnline) {
-            const payload = await getUserInfo();
-            if (!payload) {
-              setIsAuthenticated(false);
-              return;
-            }
-            if (
-              payload.code === "OUTLET_REQUIRED" ||
+        if (!token) {
+          await clearLocalAuth();
+          return;
+        }
+
+        if (isOnline) {
+          const payload = await getUserInfo();
+          if (!payload) {
+            await clearLocalAuth();
+            return;
+          }
+          if (
+            payload.code === "OUTLET_REQUIRED" ||
+            payload.code === "OUTLET_ACCESS_REVOKED"
+          ) {
+            Alert.alert(
               payload.code === "OUTLET_ACCESS_REVOKED"
-            ) {
-              Alert.alert(
-                payload.code === "OUTLET_ACCESS_REVOKED"
-                  ? "Akses outlet dicabut"
-                  : "Outlet diperlukan",
-                payload.message || "Akun belum terhubung ke outlet",
-              );
-              setIsAuthenticated(false);
-              return;
+                ? "Akses outlet dicabut"
+                : "Outlet diperlukan",
+              payload.message || "Akun belum terhubung ke outlet",
+            );
+            await clearLocalAuth();
+            return;
+          }
+          const result = await applyServerSession(payload);
+          if (!result.ok) {
+            Alert.alert(
+              "Outlet diperlukan",
+              "Akun belum terhubung ke outlet. Minta admin assign ke kasirList.",
+            );
+            await clearLocalAuth();
+            return;
+          }
+          setIsAuthenticated(true);
+          if (result.needsResync && handleSinkronisasi) {
+            try {
+              await handleSinkronisasi();
+            } catch (e) {
+              console.warn("Auto sync setelah ganti outlet gagal:", e);
             }
-            const result = await applyServerSession(payload);
-            setIsAuthenticated(result.ok);
-            if (result.ok && result.needsResync && handleSinkronisasi) {
-              // Mode offline: katalog harus di-dump ulang untuk outlet baru
-              try {
-                await handleSinkronisasi();
-              } catch (e) {
-                console.warn("Auto sync setelah ganti outlet gagal:", e);
-              }
-            }
-          } else {
-            const userInfo = await AsyncStorage.getItem("userInfo");
-            if (userInfo) {
-              setIsAuthenticated(true);
-            } else {
-              Alert?.alert(
-                "Data login tidak Ditemukan dan aplikasi sedang offline",
-                "Hidupkan Koneksi Internet atau cobalah lagi nanti",
-              );
-              setIsAuthenticated(false);
+          } else if (result.mode === "stateless") {
+            try {
+              await hydrateStatelessBillsFromServer({
+                kodeOutlet: result.outlet?.kodeOutlet,
+                outletId: result.outlet?._id,
+              });
+            } catch (e) {
+              console.warn("Hydrate bill setelah sesi gagal:", e);
             }
           }
         } else {
-          const storedUserInfo = await AsyncStorage.getItem("userInfo");
-          if (storedUserInfo) {
-            AsyncStorage.removeItem("userInfo");
-            setIsAuthenticated(false);
+          const userInfo = await AsyncStorage.getItem("userInfo");
+          if (userInfo) {
+            setIsAuthenticated(true);
           } else {
-            setIsAuthenticated(false);
+            Alert?.alert(
+              "Data login tidak Ditemukan dan aplikasi sedang offline",
+              "Hidupkan Koneksi Internet atau cobalah lagi nanti",
+            );
+            await clearLocalAuth();
           }
         }
       } catch (error) {
-        setIsAuthenticated(false);
-        AsyncStorage.removeItem("token");
+        await clearLocalAuth();
       }
     };
 
@@ -108,16 +127,33 @@ export default function Index() {
         payload?.message ||
           "Akun belum terhubung ke outlet. Minta admin assign ke kasirList.",
       );
-      setIsAuthenticated(false);
+      await clearLocalAuth();
       return;
     }
     const result = await applyServerSession(payload);
-    setIsAuthenticated(result.ok);
-    if (result.ok && result.needsResync && handleSinkronisasi) {
+    if (!result.ok) {
+      Alert.alert(
+        "Outlet diperlukan",
+        "Akun belum terhubung ke outlet. Minta admin assign ke kasirList.",
+      );
+      await clearLocalAuth();
+      return;
+    }
+    setIsAuthenticated(true);
+    if (result.needsResync && handleSinkronisasi) {
       try {
         await handleSinkronisasi();
       } catch (e) {
         console.warn("Auto sync setelah login/ganti outlet gagal:", e);
+      }
+    } else if (result.mode === "stateless") {
+      try {
+        await hydrateStatelessBillsFromServer({
+          kodeOutlet: result.outlet?.kodeOutlet,
+          outletId: result.outlet?._id,
+        });
+      } catch (e) {
+        console.warn("Hydrate bill setelah login gagal:", e);
       }
     }
   };

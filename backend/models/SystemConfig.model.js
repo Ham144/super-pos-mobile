@@ -7,30 +7,6 @@ const systemConfigSchema = new mongoose.Schema(
       type: String,
       default: "global",
     },
-    EMAIL_HOST: {
-      type: String,
-      default: "",
-    },
-    EMAIL_PORT: {
-      type: Number,
-      default: 587,
-    },
-    EMAIL_SECURE: {
-      type: Boolean,
-      default: false,
-    },
-    EMAIL_USER: {
-      type: String,
-      default: "",
-    },
-    EMAIL_PASS: {
-      type: String,
-      default: "",
-    },
-    EMAIL_SERVICE: {
-      type: String,
-      default: "",
-    },
     PASS_DOWNLOAD_APK: {
       type: String,
       default: "",
@@ -57,18 +33,8 @@ const systemConfigSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
-    PAYMENT_MIDTRANS_CLIENT_KEY: {
-      type: String,
-      default: "",
-    },
-    PAYMENT_MIDTRANS_SERVER_KEY: {
-      type: String,
-      default: "",
-    },
-    MIDTRANS_IS_PRODUCTION: {
-      type: Boolean,
-      default: false,
-    },
+    // Midtrans pindah ke Outlet (midtransClientKey / midtransServerKey).
+    // Field lama di dokumen Mongo boleh tetap ada; tidak lagi dibaca sebagai sumber utama.
   },
   {
     timestamps: true,

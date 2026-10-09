@@ -6,6 +6,31 @@ import {
 } from "node-thermal-printer";
 import { indonesianTaxation } from "./indonesianTaxation.js";
 
+/** Outlet mode=stateless: SO wajib (pola SO/…). Tidak ada fallback teks palsu. */
+const resolveNavSalesOrderNoForPrint = (
+  navSalesOrderNo,
+  outletMode,
+  { allowPaidWithoutSo = false, paidEvidence = false } = {},
+) => {
+  const so = String(navSalesOrderNo || "").trim();
+  if (so && /^SO\//i.test(so)) return so;
+
+  // Kwitansi setelah lunas: boleh cetak tanpa SO jika ada bukti bayar/SI (ship bisa telat)
+  if (allowPaidWithoutSo && outletMode === "stateless" && paidEvidence) {
+    return so || "-";
+  }
+
+  if (outletMode === "stateless") {
+    const err = new Error(
+      `navSalesOrderNo kosong / tidak valid ("${so || "(kosong)"}") — cetak gagal. Cetak bill (ship) ulang dulu.`,
+    );
+    err.statusCode = 400;
+    err.code = "NAV_SO_MISSING";
+    throw err;
+  }
+  return so || "-";
+};
+
 // Helper function to format currency in Indonesian Rupiah
 const formatCurrency = (amount) => {
   return new Intl.NumberFormat("id-ID", {
@@ -86,8 +111,10 @@ export const printToThermalPrinterCetakBillCustomer = async ({
   customerEmail,
   kodeInvoice,
   navSalesOrderNo,
+  outletMode,
 }) => {
-  // return true;
+  const soNumber = resolveNavSalesOrderNoForPrint(navSalesOrderNo, outletMode);
+
   // Initialize the printer
   console.log("Initialize the printer");
   let printerModelInstance;
@@ -133,18 +160,14 @@ export const printToThermalPrinterCetakBillCustomer = async ({
     printer.println("PRINT BILL");
     printer.setTextSize(0, 0);
     printer.println("-".repeat(maxLength));
-    printer.println("THIS IS A COPY");
-    printer.println("-".repeat(maxLength));
     printer.alignLeft();
     printer.newLine();
 
     // Detail Customer
     printer.setTextSize(0, 0);
     printer.leftRight("WAKTU", time || "-");
-    printer.leftRight("Ext doc", kodeInvoice || _id || "-");
-    if (navSalesOrderNo) {
-      printer.leftRight("SO", navSalesOrderNo);
-    }
+    printer.leftRight("Kode Invoice", kodeInvoice || _id || "-");
+    printer.leftRight("SO", soNumber);
     printer.leftRight("NAMA PEMBELI", customerName || "-");
     printer.leftRight("KASIR", salesPerson || "-");
     printer.leftRight("SPG", spg?.name || "-");
@@ -250,7 +273,7 @@ export const printToThermalPrinterCetakBillCustomer = async ({
     printer.newLine();
     printer.println("-".repeat(maxLength));
     printer.println("Silahkan membayar di kasir!");
-    printer.println("Terimakasih atas pembelian!");
+    printer.println("Terimakasih atas pembelian anda");
     printer.println("-".repeat(maxLength));
     printer.println("url: jualelektronik.com");
     printer.println("ig: jualelektronik");
@@ -293,11 +316,23 @@ export const printToThermalPrinterCetakKwitansi = async ({
   navSalesOrderNo,
   navSalesInvoiceNo,
   navInvoiceReturnValue,
+  nomorTransaksi,
+  outletMode,
 }) => {
   if (!kodeInvoice) {
     console.log("kode invoice tidak diberikan, sehingga gagal mencetak logo");
     return false;
   }
+  const paidEvidence = Boolean(
+    navSalesInvoiceNo ||
+      String(nomorTransaksi || "").trim() ||
+      String(navInvoiceReturnValue || "").trim(),
+  );
+  const soNumber = resolveNavSalesOrderNoForPrint(navSalesOrderNo, outletMode, {
+    allowPaidWithoutSo: true,
+    paidEvidence,
+  });
+
   // Initialize the printer
   console.log("Initialize the printer");
   let printerModelInstance;
@@ -350,18 +385,16 @@ export const printToThermalPrinterCetakKwitansi = async ({
     // Detail Customer
     printer.setTextSize(0, 0);
     printer.leftRight("Time", time || "-");
-    printer.leftRight("Ext doc", kodeInvoice || _id || "-");
-    if (navSalesOrderNo) {
-      printer.leftRight("SO", navSalesOrderNo);
-    }
+    printer.leftRight("Kode Invoice", kodeInvoice || _id || "-");
+    // Selalu tampil: SO = docNo WsPostInvoiceSO; SI = return_value AFTER post
+    printer.leftRight("SO", soNumber);
     const siNumber =
       navSalesInvoiceNo ||
       (navInvoiceReturnValue
         ? String(navInvoiceReturnValue).split(";")[0].trim()
-        : "");
-    if (siNumber) {
-      printer.leftRight("SI", siNumber);
-    }
+        : "") ||
+      "-";
+    printer.leftRight("SI", siNumber || "-");
     printer.leftRight("Customer Name", customerName || "-");
     printer.leftRight("Kasir", salesPerson || "-");
     printer.leftRight("spg ", spg?.name || "-");

@@ -195,7 +195,7 @@ const Voucher = () => {
       };
 
       setSelectedVoucher(formattedVoucher);
-      setTempSkuTerhubung(voucher.skuList || []);
+      setTempSkuTerhubung(voucher?.skuList || []);
 
       // Pastikan elemen modal ada sebelum dipanggil
       setTimeout(() => {
@@ -766,8 +766,8 @@ const Voucher = () => {
                                     </span>
                                   ),
                                 )
-                              : voucherList.skuList &&
-                                voucherList?.skuList?.map((badge, index) => (
+                              : voucherList?.skuList &&
+                                voucherList?.skuList.map((badge, index) => (
                                   <span
                                     key={index}
                                     className="inline-flex items-center bg-blue-100 text-blue-800 text-xs px-2.5 py-0.5 rounded-full"
@@ -1106,7 +1106,7 @@ const Voucher = () => {
                               Produk Terhubung
                             </h4>
                             <div className="flex flex-wrap gap-2">
-                              {selectedVoucher.skuList.map((sku, index) => (
+                              {selectedVoucher?.skuList.map((sku, index) => (
                                 <span
                                   key={index}
                                   className="inline-flex items-center bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-full"

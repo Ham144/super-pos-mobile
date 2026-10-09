@@ -16,10 +16,8 @@ import {
   saveAdConfig,
   saveSystemConfig,
   saveWhatsappConfig,
-  saveMidtransConfig,
 } from "../utils/systemConfig.js";
 import { sendWhatsappByFonnte } from "../utils/whatsappSender.js";
-import { clearMidtransKeyCache } from "../utils/midtrans.js";
 
 const router = Router();
 
@@ -248,47 +246,23 @@ router.post("/test-outlook-connection", async (req, res) => {
   }
 });
 
-// Route untuk menyimpan konfigurasi email ke database
+// Email SMTP dinonaktifkan — pakai WhatsApp
 router.post("/save-email-config", async (req, res) => {
-  const { host, port, secure, service, user, pass, passDownloadApk } = req.body;
-
-  if (!host || !port || !user) {
-    return res.status(400).json({
-      success: false,
-      message: "Parameter (host, port, user) diperlukan",
-    });
-  }
-
+  const { passDownloadApk } = req.body || {};
   try {
-    const savedConfig = await saveSystemConfig({
-      EMAIL_HOST: host,
-      EMAIL_PORT: port,
-      EMAIL_SECURE: secure,
-      EMAIL_USER: user,
-      EMAIL_PASS: pass,
-      EMAIL_SERVICE: service,
-      PASS_DOWNLOAD_APK: passDownloadApk,
-    });
-    
-    return res.status(200).json({
-      success: true,
-      message: "Konfigurasi berhasil disimpan ke database",
-      config: {
-        host: savedConfig.EMAIL_HOST,
-        port: String(savedConfig.EMAIL_PORT),
-        secure: savedConfig.EMAIL_SECURE,
-        service: savedConfig.EMAIL_SERVICE || undefined,
-        user: savedConfig.EMAIL_USER,
-        hasEmailPass: Boolean(savedConfig.EMAIL_PASS),
-        hasDownloadApkPass: Boolean(savedConfig.PASS_DOWNLOAD_APK),
-      },
+    if (passDownloadApk !== undefined) {
+      await saveSystemConfig({ PASS_DOWNLOAD_APK: passDownloadApk });
+    }
+    return res.status(410).json({
+      success: false,
+      message:
+        "Konfigurasi email SMTP dinonaktifkan. Gunakan WhatsApp Config (Fonnte). Password download APK tetap bisa disimpan di sini bila dikirim.",
+      emailDisabled: true,
     });
   } catch (error) {
-    console.error("Error saat menyimpan konfigurasi email:", error);
     return res.status(500).json({
       success: false,
-      message: "Terjadi kesalahan saat menyimpan konfigurasi email",
-      error: error.message,
+      message: error.message,
     });
   }
 });
@@ -330,38 +304,19 @@ router.get("/system-config", async (req, res) => {
 });
 
 router.put("/system-config", async (req, res) => {
-  const { host, port, secure, service, user, pass, passDownloadApk } = req.body;
-
-  if (!host || !port || !user) {
-    return res.status(400).json({
-      success: false,
-      message: "Parameter (host, port, user) diperlukan",
-    });
-  }
+  const { passDownloadApk } = req.body || {};
 
   try {
-    const savedConfig = await saveSystemConfig({
-      EMAIL_HOST: host,
-      EMAIL_PORT: port,
-      EMAIL_SECURE: secure,
-      EMAIL_USER: user,
-      EMAIL_PASS: pass,
-      EMAIL_SERVICE: service,
-      PASS_DOWNLOAD_APK: passDownloadApk,
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: "Konfigurasi sistem berhasil diperbarui",
-      config: {
-        host: savedConfig.EMAIL_HOST,
-        port: String(savedConfig.EMAIL_PORT),
-        secure: savedConfig.EMAIL_SECURE,
-        service: savedConfig.EMAIL_SERVICE || undefined,
-        user: savedConfig.EMAIL_USER,
-        hasEmailPass: Boolean(savedConfig.EMAIL_PASS),
-        hasDownloadApkPass: Boolean(savedConfig.PASS_DOWNLOAD_APK),
-      },
+    if (passDownloadApk !== undefined) {
+      await saveSystemConfig({ PASS_DOWNLOAD_APK: passDownloadApk });
+    }
+    const config = await getPublicSystemConfig();
+    return res.status(410).json({
+      success: false,
+      message:
+        "Email SMTP dinonaktifkan. Gunakan WhatsApp Config. Hanya PASS_DOWNLOAD_APK yang masih bisa disimpan lewat endpoint ini.",
+      emailDisabled: true,
+      config,
     });
   } catch (error) {
     console.error("Error saat memperbarui konfigurasi sistem:", error);
@@ -673,77 +628,24 @@ router.get("/midtrans-config", async (req, res) => {
   }
 });
 
-router.put("/midtrans-config", async (req, res) => {
-  const {
-    PAYMENT_MIDTRANS_CLIENT_KEY,
-    PAYMENT_MIDTRANS_SERVER_KEY,
-    MIDTRANS_IS_PRODUCTION,
-  } = req.body || {};
-
-  const looksMasked = (v) =>
-    typeof v === "string" && (v.includes("***") || v.includes("*".repeat(4)));
-
-  try {
-    const payload = {};
-    if (
-      PAYMENT_MIDTRANS_CLIENT_KEY !== undefined &&
-      !looksMasked(PAYMENT_MIDTRANS_CLIENT_KEY)
-    ) {
-      payload.PAYMENT_MIDTRANS_CLIENT_KEY = String(PAYMENT_MIDTRANS_CLIENT_KEY);
-    }
-    if (
-      PAYMENT_MIDTRANS_SERVER_KEY !== undefined &&
-      !looksMasked(PAYMENT_MIDTRANS_SERVER_KEY)
-    ) {
-      payload.PAYMENT_MIDTRANS_SERVER_KEY = String(PAYMENT_MIDTRANS_SERVER_KEY);
-    }
-    if (MIDTRANS_IS_PRODUCTION !== undefined) {
-      payload.MIDTRANS_IS_PRODUCTION = MIDTRANS_IS_PRODUCTION;
-    }
-
-    if (!Object.keys(payload).length) {
-      const config = await getPublicMidtransConfig();
-      return res.status(200).json({
-        success: true,
-        message: "Tidak ada perubahan",
-        config,
-      });
-    }
-
-    await saveMidtransConfig(payload);
-    clearMidtransKeyCache();
-    const config = await getPublicMidtransConfig();
-    return res.status(200).json({
-      success: true,
-      message: "Konfigurasi Midtrans berhasil disimpan",
-      config,
-    });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: "Gagal menyimpan konfigurasi Midtrans",
-      error: error.message,
-    });
-  }
+router.put("/midtrans-config", async (_req, res) => {
+  const config = await getPublicMidtransConfig();
+  return res.status(410).json({
+    success: false,
+    message:
+      "Midtrans global dinonaktifkan. Simpan Client/Server Key di Outlet → tab Integrasi.",
+    config,
+  });
 });
 
-router.delete("/midtrans-config", async (req, res) => {
-  try {
-    await clearMidtransConfig();
-    clearMidtransKeyCache();
-    const config = await getPublicMidtransConfig();
-    return res.status(200).json({
-      success: true,
-      message: "Konfigurasi Midtrans dihapus (fallback ke .env bila ada)",
-      config,
-    });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: "Gagal menghapus konfigurasi Midtrans",
-      error: error.message,
-    });
-  }
+router.delete("/midtrans-config", async (_req, res) => {
+  const config = await getPublicMidtransConfig();
+  return res.status(410).json({
+    success: false,
+    message:
+      "Midtrans global dinonaktifkan. Hapus/ubah key di masing-masing Outlet.",
+    config,
+  });
 });
 
 export default router;

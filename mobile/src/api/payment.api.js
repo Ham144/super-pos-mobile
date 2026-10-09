@@ -3,13 +3,40 @@ import { getBaseUrl, getMobileAuthHeaders } from "../constant";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 
-export const createMidtransPayment = async (invoiceId, bill = null, outletId = null) => {
+export const createMidtransPayment = async (
+  invoiceId,
+  bill = null,
+  outletId = null,
+  outletMode = null,
+) => {
+  // Pastikan mode ikut terkirim: offline → BE skip gate SO NAV
+  let resolvedMode = outletMode;
+  let resolvedOutletId = outletId;
+  if (!resolvedMode || !resolvedOutletId) {
+    try {
+      const raw = await AsyncStorage.getItem("outlet");
+      const stored = raw ? JSON.parse(raw) : null;
+      if (!resolvedMode) resolvedMode = stored?.mode || null;
+      if (!resolvedOutletId) resolvedOutletId = stored?._id || null;
+      // Jika salah satu sumber bilang offline, pakai offline
+      if (
+        String(outletMode || "").toLowerCase() === "offline" ||
+        String(stored?.mode || "").toLowerCase() === "offline"
+      ) {
+        resolvedMode = "offline";
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   const response = await axios.post(
     `${await getBaseUrl()}/api/v1/payment/midtrans/transaction`,
     {
       invoiceId,
       ...(bill ? { bill } : {}),
-      ...(outletId ? { outletId } : {}),
+      ...(resolvedOutletId ? { outletId: resolvedOutletId } : {}),
+      ...(resolvedMode ? { outletMode: resolvedMode } : {}),
     },
     { headers: await getMobileAuthHeaders(), timeout: 30000 },
   );

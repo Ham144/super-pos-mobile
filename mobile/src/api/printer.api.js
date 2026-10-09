@@ -1,12 +1,133 @@
 import axios from "axios";
+
 import { environment, getBaseUrl, getMobileAuthHeaders } from "../constant";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import TcpSocket from "react-native-tcp-socket";
 import printerFormatter from "../utils/printerFormatter";
 import { formatCurrency } from "../utils/FormatCurrency.js";
-import { buildReceiptAmounts } from "../utils/indonesianTaxation.js";
+import { buildReceiptAmounts, getZeroTax } from "../utils/indonesianTaxation.js";
+import exactTimeFormatterReadable from "../utils/exactTimeFormatterReadable.js";
+
+/** Harga di bill sudah termasuk PPN. Tampilkan baris & potongan sebagai DPP (sebelum pajak). */
+const formatRpExclTax = (inclusiveAmount) =>
+  `Rp ${getZeroTax(inclusiveAmount).toLocaleString("id-ID")}`;
+
+/**
+ * Kirim ESC/POS ke printer TCP.
+ * Banyak printer thermal tidak menjawab ESC v — jangan gagal hanya karena status tak datang.
+ */
+const sendEscPosToPrinter = (ipPrinter, portPrinter, message) =>
+  new Promise((resolve, reject) => {
+    let isDataSent = false;
+    let settled = false;
+    let printerErrored = false;
+    let client = null;
+    const ESC_STATUS = "\x1B\x76";
+
+    const settle = (fn, payload) => {
+      if (settled) return;
+      settled = true;
+      try {
+        if (client) client.destroy();
+      } catch (_) {
+        /* ignore */
+      }
+      fn(payload);
+    };
+
+    try {
+      client = TcpSocket.createConnection(
+        {
+          port: portPrinter || 9100,
+          host: ipPrinter,
+          timeout: 10000,
+        },
+        () => {
+          try {
+            client.write(ESC_STATUS, "ascii");
+          } catch (_) {
+            /* probe opsional */
+          }
+
+          setTimeout(() => {
+            if (settled) return;
+            if (printerErrored) {
+              settle(reject, {
+                status: "Failed",
+                message: "Printer dalam status error",
+              });
+              return;
+            }
+            if (!client) {
+              settle(reject, {
+                status: "Failed",
+                message: "Koneksi printer hilang",
+              });
+              return;
+            }
+            // Status 0 / tidak ada respons → tetap kirim (banyak printer diam saja)
+            client.write(message, "ascii", (err) => {
+              if (err) {
+                settle(reject, {
+                  status: "Failed",
+                  message: `Gagal mengirim data ke printer: ${err.message}`,
+                });
+                return;
+              }
+              isDataSent = true;
+              setTimeout(() => {
+                if (isDataSent) settle(resolve, true);
+                else
+                  settle(reject, {
+                    status: "Failed",
+                    message: "Data tidak terkirim ke printer",
+                  });
+              }, 800);
+            });
+          }, 400);
+        },
+      );
+
+      client.setTimeout(10000, () => {
+        settle(reject, {
+          status: "Failed",
+          message: "Koneksi ke printer timeout",
+        });
+      });
+
+      client.on("error", () => {
+        settle(reject, {
+          status: "Failed",
+          message: "Gagal connect ke printer",
+        });
+      });
+
+      client.on("data", (data) => {
+        const status = data?.[0];
+        // Non-zero sering artinya cover open / paper out — tandai error
+        if (status != null && status !== 0) {
+          printerErrored = true;
+        }
+      });
+
+      client.on("close", () => {
+        if (!isDataSent) {
+          settle(reject, {
+            status: "Failed",
+            message: "Koneksi printer terputus sebelum data terkirim",
+          });
+        }
+      });
+    } catch (error) {
+      settle(reject, {
+        status: "Failed",
+        message: `Terjadi kesalahan: ${error?.message || error}`,
+      });
+    }
+  });
 
 const appendTaxFooter = (message, printerFormatter, total) => {
+  // total = harga bayar (inclusive). Subtotal + PPN = Total.
   const amounts = buildReceiptAmounts(total);
   message += "\n";
   message += printerFormatter.formatColumns(
@@ -203,7 +324,19 @@ export const printTest = async (config) => {
     if (!bill) {
       throw new Error("terjadi kesalahan mencetak customer bill");
     }
-  
+
+    // Stateless: tanpa SO valid dari NAV → gagal. Tidak ada fallback teks palsu.
+    if (outlet?.mode === "stateless") {
+      const so = String(navSalesOrderNo || "").trim();
+      if (!so || !/^SO\//i.test(so)) {
+        const err = new Error(
+          `navSalesOrderNo kosong / tidak valid ("${so || "(kosong)"}") — cetak gagal. Cetak bill (ship) ulang dulu.`,
+        );
+        err.code = "NAV_SO_MISSING";
+        throw err;
+      }
+    }
+
     return new Promise((resolve, reject) => {
       // Setup printer configuration
       const ESC_INIT = printerFormatter.ESC_INIT;
@@ -212,9 +345,8 @@ export const printTest = async (config) => {
       const ESC_ALIGN_LEFT = printerFormatter.ESC_ALIGN_LEFT;
       const ESC_FONT_SIZE_LARGE = printerFormatter.ESC_FONT_SIZE_LARGE;
       const ESC_FONT_SIZE_NORMAL = printerFormatter.ESC_FONT_SIZE_NORMAL;
-      const ESC_STATUS = "\x1B\x76"; // Get printer status
       const totalWidth = printerFormatter.totalWidth;
-  
+
       // Judul Besar di Tengah
       let message = ESC_INIT;
       message +=
@@ -227,14 +359,11 @@ export const printTest = async (config) => {
         message += ESC_FONT_SIZE_NORMAL + "THIS IS A COPY\n";
       }
       message += "-".repeat(45) + "\n";
-  
-      // Ext doc = kodeInvoice (sama dengan ExtDoc yang dikirim ke NAV)
-      const extDoc = kodeInvoice || _id || "-";
+
+      const soLabel = String(navSalesOrderNo || "").trim();
       let infoBill =
-        `${printerFormatter.formatWithSpace("Ext doc", extDoc)}\n`;
-      if (navSalesOrderNo) {
-        infoBill += `${printerFormatter.formatWithSpace("SO", navSalesOrderNo)}\n`;
-      }
+        `${printerFormatter.formatWithSpace("Kode Invoice", kodeInvoice || _id || "-")}\n` +
+        `${printerFormatter.formatWithSpace("SO", soLabel || 'off mode')}\n`;
       infoBill +=
         `${printerFormatter.formatWithSpace("Waktu Print", time)}\n` +
         `${printerFormatter.formatWithSpace("Nama Customer", customer?.name || "UNKNOWN")}\n` +
@@ -259,23 +388,24 @@ export const printTest = async (config) => {
       currentBill.forEach((item) => {
         const left = item?.sku;
         const middle = `x ${item?.quantity}`;
-        const right = `Rp ${item.totalRp.toLocaleString("id-ID")}`;
-  
+        // totalRp inclusive → tampilkan DPP agar selaras SUBTOTAL
+        const right = formatRpExclTax(item.totalRp);
+
         message += item?.description + "\n";
         message += printerFormatter.formatColumns(left, middle, right) + "\n";
-  
+
         // Menambahkan diskon terkait
         const relatedDiskons =
           diskons?.filter((d) => d.description === item.description) || [];
         relatedDiskons.forEach((diskon) => {
           const potongan = diskon?.diskonInfo.RpPotonganHarga
-            ? `${diskon.diskonInfo.RpPotonganHarga}`
+            ? formatRpExclTax(diskon.diskonInfo.RpPotonganHarga)
             : `${diskon.voucherInfo.potongan.$numberDecimal * 100}%`;
           message +=
             printerFormatter.formatColumns(
               "\tPotongan Diskon",
               "",
-              formatCurrency(potongan),
+              potongan,
             ) + "\n";
         });
   
@@ -358,121 +488,10 @@ export const printTest = async (config) => {
       if (environment == "development") {
         console.log("PRINT CETAK BILL CUSTOMER HASIL : \n", message);
         resolve(true);
-        return true;
+        return;
       }
-      let isDataSent = false;
-      let isPrinterReady = false;
-      let client = null;
-  
-      try {
-        client = TcpSocket.createConnection(
-          {
-            port: portPrinter || 9100,
-            host: ipPrinter,
-            timeout: 10000, // 10 detik timeout
-          },
-          () => {
-            // Cek status printer terlebih dahulu
-            client.write(ESC_STATUS, "ascii");
-  
-            // Tunggu sebentar untuk memastikan printer siap
-            setTimeout(() => {
-              if (isPrinterReady && client) {
-                client.write(message, "ascii", (err) => {
-                  if (err) {
-                    if (client) {
-                      client.destroy();
-                    }
-                    reject({
-                      status: "Failed",
-                      message: `Gagal mengirim data ke printer: ${err.message}`,
-                    });
-                    return;
-                  }
-                  isDataSent = true;
-  
-                  // Tunggu sebentar untuk memastikan data terkirim
-                  setTimeout(() => {
-                    if (client) {
-                      client.destroy();
-                    }
-                    if (isDataSent) {
-                      resolve(true);
-                    } else {
-                      reject({
-                        status: "Failed",
-                        message: "Data tidak terkirim ke printer",
-                      });
-                    }
-                  }, 1000);
-                });
-              } else {
-                if (client) {
-                  client.destroy();
-                }
-                reject({
-                  status: "Failed",
-                  message: "Printer tidak siap",
-                });
-              }
-            }, 500);
-          },
-        );
-  
-        // Set connection timeout
-        client.setTimeout(10000, () => {
-          if (client) {
-            client.destroy();
-          }
-          reject({
-            status: "Failed",
-            message: "Koneksi ke printer timeout",
-          });
-        });
-  
-        client.on("error", (error) => {
-          if (client) {
-            client.destroy();
-          }
-          reject({
-            status: "Failed",
-            message: `Gagal connect ke printer`,
-          });
-        });
-  
-        client.on("data", (data) => {
-          // Cek status printer dari response
-          const status = data[0];
-          if (status === 0) {
-            isPrinterReady = true;
-          } else {
-            if (client) {
-              client.destroy();
-            }
-            reject({
-              status: "Failed",
-              message: "Printer dalam status error",
-            });
-          }
-        });
-  
-        client.on("close", () => {
-          if (!isDataSent) {
-            reject({
-              status: "Failed",
-              message: "Koneksi printer terputus sebelum data terkirim",
-            });
-          }
-        });
-      } catch (error) {
-        if (client) {
-          client.destroy();
-        }
-        reject({
-          status: "Failed",
-          message: `Terjadi kesalahan: ${error.message}`,
-        });
-      }
+
+      sendEscPosToPrinter(ipPrinter, portPrinter, message).then(resolve).catch(reject);
     });
   };
   
@@ -489,26 +508,44 @@ export const printTest = async (config) => {
       diskons,
       promos,
       futureVouchers,
-      subTotal,
       total,
       currentBill,
       spg,
       salesPerson,
       paymentMethod,
       customer,
-      nomorTransaksi,
       tanggalBayar,
       _id,
       kodeInvoice,
       navSalesOrderNo,
       navSalesInvoiceNo,
       navInvoiceReturnValue,
+      nomorTransaksi,
     } = bill;
   
     if (!bill) {
       throw new Error("terjadi kesalahan mencetak customer bill");
     }
-  
+
+    // Stateless: SO wajib untuk kwitansi unpaid. Setelah lunas (ada bukti bayar/SI),
+    // boleh cetak dengan placeholder — NAV ship bisa telat/gagal sementara.
+    if (outlet?.mode === "stateless") {
+      const so = String(navSalesOrderNo || "").trim();
+      const hasValidSo = Boolean(so && /^SO\//i.test(so));
+      const paidEvidence = Boolean(
+        navSalesInvoiceNo ||
+          String(nomorTransaksi || "").trim() ||
+          String(navInvoiceReturnValue || "").trim(),
+      );
+      if (!hasValidSo && !paidEvidence) {
+        const err = new Error(
+          `navSalesOrderNo kosong / tidak valid ("${so || "(kosong)"}") — cetak gagal. Cetak bill (ship) ulang dulu.`,
+        );
+        err.code = "NAV_SO_MISSING";
+        throw err;
+      }
+    }
+
     return new Promise((resolve, reject) => {
       // Setup printer configuration
       const ESC_INIT = "\x1B\x40";
@@ -517,9 +554,8 @@ export const printTest = async (config) => {
       const ESC_ALIGN_LEFT = "\x1B\x61\x00";
       const ESC_FONT_SIZE_LARGE = "\x1D\x21\x11";
       const ESC_FONT_SIZE_NORMAL = "\x1D\x21\x00";
-      const ESC_STATUS = "\x1B\x76"; // Get printer status
       const totalWidth = 46;
-  
+
       // Judul Besar di Tengah
       let message = ESC_INIT;
       message +=
@@ -530,34 +566,36 @@ export const printTest = async (config) => {
       message += "-".repeat(45) + "\n";
       message += ESC_FONT_SIZE_NORMAL + "LUNAS\n";
       message += "-".repeat(45) + "\n";
-  
+
       if (!isFirstTime) {
         message += ESC_FONT_SIZE_NORMAL + "THIS IS A COPY\n";
         message += "-".repeat(45) + "\n";
       }
-  
+
       //converted tanggalBayar
       let tanggalBayarStr = "";
       if (tanggalBayar) {
         tanggalBayarStr = exactTimeFormatterReadable(tanggalBayar);
       }
-      const extDoc = kodeInvoice || _id || "-";
+      const soRaw = String(navSalesOrderNo || "").trim();
+      const soNumber =
+        soRaw && /^SO\//i.test(soRaw)
+          ? soRaw
+          : outlet?.mode === "stateless"
+            ? soRaw || "AWAITING NAV"
+            : soRaw || "-";
       const siNumber =
         navSalesInvoiceNo ||
         (navInvoiceReturnValue
           ? String(navInvoiceReturnValue).split(";")[0].trim()
           : "") ||
-        "";
+        "-";
       let infoBill = "";
-      // Format informasi dengan spasi dinamis
+      // Kode Invoice / SO (input WsPostInvoiceSO) / SI (return_value post) — selalu dicetak
       infoBill +=
-        `${printerFormatter.formatWithSpace("Ext doc", extDoc)}\n`;
-      if (navSalesOrderNo) {
-        infoBill += `${printerFormatter.formatWithSpace("SO", navSalesOrderNo)}\n`;
-      }
-      if (siNumber) {
-        infoBill += `${printerFormatter.formatWithSpace("SI", siNumber)}\n`;
-      }
+        `${printerFormatter.formatWithSpace("Kode Invoice", kodeInvoice || _id || "-")}\n` +
+        `${printerFormatter.formatWithSpace("SO", soNumber || 'off mode')}\n` +
+        `${printerFormatter.formatWithSpace("SI", siNumber || 'off mode')}\n`;
       infoBill +=
         `${printerFormatter.formatWithSpace(
           "Waktu Pembayaran",
@@ -566,21 +604,15 @@ export const printTest = async (config) => {
         `${printerFormatter.formatWithSpace("Waktu Print", time)}\n` +
         `${printerFormatter.formatWithSpace(
           "Nama Customer",
-          customer.name,
+          customer?.name || "UNKNOWN",
         )}\n` +
         `${printerFormatter.formatWithSpace("Kasir", salesPerson)}\n` +
         `${printerFormatter.formatWithSpace("Spg", spg?.name || "")}\n` +
         `${printerFormatter.formatWithSpace(
           "Payment Method",
-          paymentMethod || "",
+          paymentMethod || "-",
         )}\n`;
-  
-      if (nomorTransaksi) {
-        infoBill += `${printerFormatter.formatWithSpace(
-          "Nomor Transaksi",
-          nomorTransaksi,
-        )}\n`;
-      }
+
       message += infoBill;
       message += "\n";
   
@@ -598,23 +630,40 @@ export const printTest = async (config) => {
       currentBill.forEach((item) => {
         const left = item?.sku;
         const middle = `x ${item?.quantity}`;
-        const right = `Rp ${item.totalRp.toLocaleString("id-ID")}`;
-  
+        // totalRp inclusive → tampilkan DPP agar selaras SUBTOTAL
+        const right = formatRpExclTax(item.totalRp);
+
         message += item?.description + "\n";
         message += printerFormatter.formatColumns(left, middle, right) + "\n";
-  
+
         // Menambahkan diskon terkait
         const relatedDiskons =
-          diskons?.filter((d) => d.description === item.description) || [];
+          diskons?.filter(
+            (d) =>
+              d.description === item.description ||
+              String(d.sku || "").toUpperCase() ===
+                String(item.sku || "").toUpperCase(),
+          ) || [];
         relatedDiskons.forEach((diskon) => {
-          const potongan = diskon?.diskonInfo.RpPotonganHarga
-            ? `${diskon.diskonInfo.RpPotonganHarga}`
-            : `${diskon.voucherInfo.potongan.$numberDecimal * 100}%`;
+          const info = diskon?.diskonInfo || {};
+          let potongan = "-";
+          if (info.RpPotonganHarga != null && Number(info.RpPotonganHarga) > 0) {
+            potongan = formatRpExclTax(info.RpPotonganHarga);
+          } else if (info.percentPotonganHarga != null) {
+            potongan = `${Number(info.percentPotonganHarga) * 100}%`;
+          } else {
+            const raw =
+              diskon?.voucherInfo?.potongan?.$numberDecimal ??
+              diskon?.voucherInfo?.potongan;
+            if (raw != null && Number.isFinite(Number(raw))) {
+              potongan = `${Number(raw) * 100}%`;
+            }
+          }
           message +=
             printerFormatter.formatColumns(
               "\tPotongan Diskon",
               "",
-              formatCurrency(potongan),
+              potongan,
             ) + "\n";
         });
   
@@ -622,7 +671,7 @@ export const printTest = async (config) => {
         const relatedPromos =
           promos?.filter((p) => p.description === item.description) || [];
         relatedPromos.forEach((promo) => {
-          const bonus = `${promo.promoInfo.skuBarangBonus} ${promo.promoInfo?.quantityBonus}x`;
+          const bonus = `${promo.promoInfo?.skuBarangBonus || ""} ${promo.promoInfo?.quantityBonus || 0}x`;
           message += printerFormatter.formatColumns("\tFree", "", bonus) + "\n";
         });
   
@@ -630,7 +679,7 @@ export const printTest = async (config) => {
         const relatedVouchers =
           futureVouchers?.filter((v) => v.description === item.description) || [];
         relatedVouchers.forEach((voucher) => {
-          const potongan = voucher.voucherInfo.potongan;
+          const potongan = Number(voucher?.voucherInfo?.potongan || 0);
           message +=
             printerFormatter.formatColumns(
               "\tVoucher (NEXT TIME)",
@@ -639,7 +688,7 @@ export const printTest = async (config) => {
             ) + "\n";
   
           const tanggal = new Date(
-            voucher.voucherInfo.berlakuHingga,
+            voucher?.voucherInfo?.berlakuHingga,
           ).toLocaleDateString();
           message +=
             printerFormatter.formatColumns(
@@ -657,7 +706,7 @@ export const printTest = async (config) => {
         message += "-".repeat(45) + "\n";
         message += "BONUS PROMO (keseluruhan)\n";
         simplePromos.forEach((promo) => {
-          const bonus = `${promo.promoInfo.skuBarangBonus} ${promo.promoInfo?.quantityBonus}x`;
+          const bonus = `${promo.promoInfo?.skuBarangBonus || ""} ${promo.promoInfo?.quantityBonus || 0}x`;
           message += printerFormatter.formatColumns("\tFree", "", bonus) + "\n";
         });
       }
@@ -687,11 +736,11 @@ export const printTest = async (config) => {
         message += "-".repeat(totalWidth) + "\n";
       }
       if (outlet?.namaPerusahaan) {
-        message += "Nama perusahaan: " + outlet?.namaPerusahaan || "";
+        message += "Nama perusahaan: " + (outlet?.namaPerusahaan || "");
         message += "\n";
-        message += "NPWP: " + outlet?.npwp || "";
+        message += "NPWP: " + (outlet?.npwp || "");
         message += "\n";
-        message += "Alamat: " + "\n" + outlet?.alamat || "";
+        message += "Alamat: " + "\n" + (outlet?.alamat || "");
         message += "\n";
         message += "-".repeat(totalWidth);
       }
@@ -703,121 +752,10 @@ export const printTest = async (config) => {
       if (environment == "development") {
         console.log("PRINT CETAK KWITANSI HASIL : \n", message);
         resolve(true);
-        return true;
+        return;
       }
-      let isDataSent = false;
-      let isPrinterReady = false;
-      let client = null;
-  
-      try {
-        client = TcpSocket.createConnection(
-          {
-            port: portPrinter || 9100,
-            host: ipPrinter,
-            timeout: 10000, // 10 detik timeout
-          },
-          () => {
-            // Cek status printer terlebih dahulu
-            client.write(ESC_STATUS, "ascii");
-  
-            // Tunggu sebentar untuk memastikan printer siap
-            setTimeout(() => {
-              if (isPrinterReady && client) {
-                client.write(message, "ascii", (err) => {
-                  if (err) {
-                    if (client) {
-                      client.destroy();
-                    }
-                    reject({
-                      status: "Failed",
-                      message: `Gagal mengirim data ke printer: ${err.message}`,
-                    });
-                    return;
-                  }
-                  isDataSent = true;
-  
-                  // Tunggu sebentar untuk memastikan data terkirim
-                  setTimeout(() => {
-                    if (client) {
-                      client.destroy();
-                    }
-                    if (isDataSent) {
-                      resolve(true);
-                    } else {
-                      reject({
-                        status: "Failed",
-                        message: "Data tidak terkirim ke printer",
-                      });
-                    }
-                  }, 1000);
-                });
-              } else {
-                if (client) {
-                  client.destroy();
-                }
-                reject({
-                  status: "Failed",
-                  message: "Printer tidak siap",
-                });
-              }
-            }, 500);
-          },
-        );
-  
-        // Set connection timeout
-        client.setTimeout(10000, () => {
-          if (client) {
-            client.destroy();
-          }
-          reject({
-            status: "Failed",
-            message: "Koneksi ke printer timeout",
-          });
-        });
-  
-        client.on("error", () => {
-          if (client) {
-            client.destroy();
-          }
-          reject({
-            status: "Failed",
-            message: `Gagal connect ke printer`,
-          });
-        });
-  
-        client.on("data", (data) => {
-          // Cek status printer dari response
-          const status = data[0];
-          if (status === 0) {
-            isPrinterReady = true;
-          } else {
-            if (client) {
-              client.destroy();
-            }
-            reject({
-              status: "Failed",
-              message: "Printer dalam status error",
-            });
-          }
-        });
-  
-        client.on("close", () => {
-          if (!isDataSent) {
-            reject({
-              status: "Failed",
-              message: "Koneksi printer terputus sebelum data terkirim",
-            });
-          }
-        });
-      } catch (error) {
-        if (client) {
-          client.destroy();
-        }
-        reject({
-          status: "Failed",
-          message: `Terjadi kesalahan: ${error.message}`,
-        });
-      }
+
+      sendEscPosToPrinter(ipPrinter, portPrinter, message).then(resolve).catch(reject);
     });
   };
   

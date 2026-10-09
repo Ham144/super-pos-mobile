@@ -35,6 +35,7 @@ import MidtransOptionModal from "./MidtransOptionModal";
 import { ModalNomorTransaksi } from "./ModalNomorTransaksi";
 import ModalVoucherRedeem from "./ModalVoucherRedeem";
 import { purgeForeignOutletBills } from "../utils/reconcileOutletSession";
+import { syncDiscountApprovalStatus } from "../utils/syncDiscountApprovalStatus";
 import { environment } from "../constant";
 
 const billSignature = (bill = []) =>
@@ -56,6 +57,12 @@ const needsNavUndo = (navBill = [], nextBill = []) =>
       Number(next.RpHargaDasar) !== Number(shipped.RpHargaDasar)
     );
   });
+
+/** [] setelah full undo masih truthy — anggap "belum sync NAV" supaya Libraries bebas. */
+const activeNavSynced = (ref) => {
+  const list = ref?.current;
+  return Array.isArray(list) && list.length > 0 ? list : null;
+};
 
 const RegisterInvoice = ({ fullWidth = false }) => {
   // State
@@ -114,6 +121,7 @@ const RegisterInvoice = ({ fullWidth = false }) => {
     nomorTransaksi,
     tanggalBayar,
     implementedVoucher,
+    discountApprovalStatus,
   } = useCurrentBill();
 
   // Define handleClearSale before useBillOperations
@@ -146,9 +154,40 @@ const RegisterInvoice = ({ fullWidth = false }) => {
     navUndoneSincePrintRef.current = false;
   }, [_id]);
 
+  // Poll status approve diskon dari server selama badge pending (admin approve di web)
+  useEffect(() => {
+    if (
+      !isStateless ||
+      done ||
+      !_id ||
+      discountApprovalStatus !== "pending"
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        await syncDiscountApprovalStatus([_id]);
+      } catch (e) {
+        console.warn("poll discount status:", e?.message || e);
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isStateless, done, _id, discountApprovalStatus]);
+
   useEffect(() => {
     if (isStateless && isPrintedCustomerBilling && _id) {
-      const printed = useCurrentBill.getState().currentBill || [];
+      const state = useCurrentBill.getState();
+      // Midtrans: cetak dulu, ship belakangan — jangan anggap sudah "synced ke NAV"
+      // hanya karena isPrintedCustomerBilling. Undo NAV hanya relevan kalau ada SO.
+      if (!state.navSalesOrderNo) return;
+      const printed = state.currentBill || [];
       navSyncedBillRef.current = printed;
       acceptedBillRef.current = printed;
       navUndoneSincePrintRef.current = false;
@@ -165,7 +204,7 @@ const RegisterInvoice = ({ fullWidth = false }) => {
   const syncNavLines = useCallback(async () => {
     if (navSyncInFlightRef.current) return;
     const state = useCurrentBill.getState();
-    const synced = navSyncedBillRef.current;
+    const synced = activeNavSynced(navSyncedBillRef);
     if (!synced || state.done || !state._id) return;
 
     const nextBill = state.currentBill || [];
@@ -183,14 +222,33 @@ const RegisterInvoice = ({ fullWidth = false }) => {
         diskon: state.diskon,
         removeSkus,
       });
+
+      // Belum ship NAV (mis. Midtrans menunggu bayar) — cukup lokal
+      if (result?.action === "local_only") {
+        acceptedBillRef.current = nextBill;
+        navSyncedBillRef.current = null;
+        navUndoneSincePrintRef.current = false;
+        setIsPrintedCustomerBilling(false);
+        ToastAndroid?.show(
+          "Perubahan disimpan lokal (belum ship NAV)",
+          ToastAndroid.SHORT,
+        );
+        return;
+      }
+
       const undoneSkus = new Set(
         (result?.undone || []).map((l) => normSku(l.itemNo)),
       );
-      navSyncedBillRef.current = synced.filter(
+      const remaining = synced.filter(
         (l) => !undoneSkus.has(normSku(l.sku)),
       );
+      // Full undo → null (bukan []), supaya tambah item Libraries tidak spam alert NAV
+      navSyncedBillRef.current = remaining.length ? remaining : null;
       acceptedBillRef.current = nextBill;
       navUndoneSincePrintRef.current = true;
+      if (!remaining.length) {
+        useCurrentBill.getState().setNavSalesOrderNo(null);
+      }
       Alert.alert(
         "Undo Shipment Berhasil",
         "Item yang berubah sudah di-undo di NAV.\n\nWAJIB tekan \"Cetak Bill (Customer)\" lagi sebelum Bayar. Pastikan bill sudah FINAL sebelum mencetak, supaya tidak bolak-balik undo.",
@@ -201,7 +259,19 @@ const RegisterInvoice = ({ fullWidth = false }) => {
       console.error(msg);
 
       // Sebagian line sudah ter-undo di NAV → shipment sudah tidak utuh, Bayar tetap dikunci
-      if (partialUndone.length) navUndoneSincePrintRef.current = true;
+      if (partialUndone.length) {
+        navUndoneSincePrintRef.current = true;
+        const partialSkus = new Set(
+          partialUndone.map((l) => normSku(l.itemNo)),
+        );
+        const remaining = (navSyncedBillRef.current || []).filter(
+          (l) => !partialSkus.has(normSku(l.sku)),
+        );
+        navSyncedBillRef.current = remaining.length ? remaining : null;
+        if (!remaining.length) {
+          useCurrentBill.getState().setNavSalesOrderNo(null);
+        }
+      }
       revertToNavBill();
 
       const errorMessage =
@@ -218,17 +288,47 @@ const RegisterInvoice = ({ fullWidth = false }) => {
     } finally {
       navSyncInFlightRef.current = false;
     }
-  }, [revertToNavBill]);
+  }, [revertToNavBill, setIsPrintedCustomerBilling]);
 
   // Semua sumber perubahan (Libraries, Favorites, edit, hapus) lewat sini.
-  // Sebelum Cetak Bill: synced masih null → bebas, murni lokal.
-  // Sesudah Cetak Bill: kasir wajib konfirmasi dulu sebelum undo shipment ke NAV.
+  // Sebelum Cetak Bill / sebelum ship NAV: synced masih null → bebas lokal.
+  // Midtrans (printed, belum SO): ubah item → reset flag cetak supaya wajib cetak ulang.
+  // Sesudah ship NAV: kasir wajib konfirmasi dulu sebelum undo shipment.
   useEffect(() => {
-    const synced = navSyncedBillRef.current;
-    if (!isStateless || done || !_id || !synced) return;
+    const synced = activeNavSynced(navSyncedBillRef);
+    if (!isStateless || done || !_id) return;
+
+    if (!synced) {
+      // Belum ship / semua line sudah di-undo — bebas lokal;
+      // kalau masih "cetak" tapi bill berubah, wajib cetak ulang.
+      if (
+        isPrintedCustomerBilling &&
+        acceptedBillRef.current &&
+        billSignature(currentBill || []) !==
+          billSignature(acceptedBillRef.current)
+      ) {
+        setIsPrintedCustomerBilling(false);
+        // Edit setelah cetak → wajib Cetak Bill lagi (discount gate + ship)
+        useCurrentBill.getState().setDiscountApprovalStatus("none");
+      } else if (isPrintedCustomerBilling && !acceptedBillRef.current) {
+        acceptedBillRef.current = currentBill || [];
+      } else {
+        acceptedBillRef.current = currentBill || [];
+      }
+      return;
+    }
+
     if (navChangeAlertOpenRef.current || navSyncInFlightRef.current) return;
     const accepted = acceptedBillRef.current || synced;
     if (billSignature(currentBill || []) === billSignature(accepted)) return;
+
+    // Sudah undo / mode cetak ulang: tambah item Libraries jangan spam alert
+    const alreadyOpenForReprint =
+      navUndoneSincePrintRef.current && !isPrintedCustomerBilling;
+    if (alreadyOpenForReprint && !needsNavUndo(synced, currentBill || [])) {
+      acceptedBillRef.current = currentBill || [];
+      return;
+    }
 
     navChangeAlertOpenRef.current = true;
     const closeAlert = () => {
@@ -257,6 +357,7 @@ const RegisterInvoice = ({ fullWidth = false }) => {
               acceptedBillRef.current = useCurrentBill.getState().currentBill || [];
               navUndoneSincePrintRef.current = true;
               setIsPrintedCustomerBilling(false);
+              useCurrentBill.getState().setDiscountApprovalStatus("none");
               closeAlert();
             },
           },
@@ -286,6 +387,7 @@ const RegisterInvoice = ({ fullWidth = false }) => {
           style: "destructive",
           onPress: async () => {
             setIsPrintedCustomerBilling(false);
+            useCurrentBill.getState().setDiscountApprovalStatus("none");
             await syncNavLines();
             closeAlert();
           },
@@ -298,6 +400,7 @@ const RegisterInvoice = ({ fullWidth = false }) => {
     isStateless,
     done,
     _id,
+    isPrintedCustomerBilling,
     setIsPrintedCustomerBilling,
     syncNavLines,
     revertToNavBill,
@@ -305,7 +408,7 @@ const RegisterInvoice = ({ fullWidth = false }) => {
 
   const handleUserClearSale = () => {
     const state = useCurrentBill.getState();
-    const wasShipped = Boolean(navSyncedBillRef.current);
+    const wasShipped = Boolean(activeNavSynced(navSyncedBillRef));
     if (!isStateless || state.done || !state._id || !wasShipped) {
       handleClearSale();
       return;
@@ -448,6 +551,15 @@ const RegisterInvoice = ({ fullWidth = false }) => {
 
   const handlePickSavedBill = async (_id) => {
     try {
+      // Ambil status approve terbaru dari server dulu (kalau admin sudah approve di web)
+      if (isStateless) {
+        try {
+          await syncDiscountApprovalStatus([_id]);
+        } catch (e) {
+          console.warn("sync discount saat pick bill:", e?.message || e);
+        }
+      }
+
       const storedBills = await AsyncStorage.getItem("bills");
       if (storedBills) {
         const parsedBill = await JSON.parse(storedBills);
@@ -465,6 +577,16 @@ const RegisterInvoice = ({ fullWidth = false }) => {
           setCurrentBill(parsedBill[index]);
           setDone(parsedBill[index].done === true);
           setIsShowBillTersimpan(false);
+          if (
+            isStateless &&
+            parsedBill[index].discountApprovalStatus === "approved" &&
+            !parsedBill[index].isPrintedCustomerBilling
+          ) {
+            ToastAndroid?.show(
+              "Diskon sudah approve",
+              ToastAndroid.LONG,
+            );
+          }
         } else {
           ToastAndroid?.show("terjadi kesalahan", ToastAndroid.SHORT);
         }
@@ -482,10 +604,16 @@ const RegisterInvoice = ({ fullWidth = false }) => {
   const handleAddorSelectCustomer = async (newCustomer) => {
     const customerOffline = await AsyncStorage.getItem("customer");
     if (customerOffline) {
-      const similarCustomer = customerOffline.find(
-        (customer) => customer.email === newCustomer.email
-      );
+      const list = JSON.parse(customerOffline);
+      const phone = String(newCustomer?.phone || "").trim();
+      const similarCustomer = Array.isArray(list)
+        ? list.find(
+            (customer) =>
+              phone && String(customer?.phone || "").trim() === phone,
+          )
+        : null;
       if (similarCustomer) {
+        /* already exists */
       }
     } else {
       await AsyncStorage.setItem("customer", JSON.stringify([]));
@@ -583,6 +711,7 @@ const RegisterInvoice = ({ fullWidth = false }) => {
             setTitleForCustomerFormModal={setTitleForCustomerFormModal}
             setCustomerDialogPurpose={setCustomerDialogPurpose}
             customerEmail={customerEmail}
+            customerPhone={customerPhone}
             spg={spg}
             customerName={customerName}
             paymentMethod={paymentMethod}
@@ -599,10 +728,9 @@ const RegisterInvoice = ({ fullWidth = false }) => {
             <View style={{ flex: 1, minHeight: 0 }}>
               <BillItems
                 onEditItem={handleEditBillItem}
-                onRemoveItem={async (item) => {
+                onRemoveItem={(item) => {
+                  // Hapus lokal; kalau sudah ship, useEffect di atas minta konfirmasi → undo NAV per SKU
                   useCurrentBill.getState().removeFromCurrentBill(item);
-                  const nextBill = useCurrentBill.getState().currentBill || [];
-                  await syncNavUndoAfterLineChange(nextBill, [item.sku]);
                 }}
               />
             </View>

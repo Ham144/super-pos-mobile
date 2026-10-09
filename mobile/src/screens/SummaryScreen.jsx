@@ -1,23 +1,42 @@
-import React, { useState } from "react";
-import { TouchableOpacity, Text } from "react-native";
+import React, { useCallback, useState } from "react";
+import { TouchableOpacity, Text, RefreshControl } from "react-native";
 import { View, ScrollView } from "react-native";
 import { DrawerActions } from "@react-navigation/native";
+import { useQueryClient } from "@tanstack/react-query";
 import SettlementPrint from "../components/SettlementPrint";
 import EndOfDayskuView from "../components/EndOfDaySkuView";
 import { SquareChevronRight, Calendar } from "lucide-react-native";
+import { useOutlet } from "../store";
+import { MODE_OUTLET } from "../constant";
 
 const SummaryScreen = ({ navigation }) => {
-  const [storeName, setStoreName] = useState("");
-  const [cashierName, setCashierName] = useState("");
-  const [settlementData, setSettlementData] = useState({});
-  const [terakhirPrintSettlement, setTerakhirPrintSettlement] = useState("");
+  const { outlet } = useOutlet();
+  const queryClient = useQueryClient();
+  const isStateless = outlet?.mode === MODE_OUTLET.stateless;
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
+  const [refreshing, setRefreshing] = useState(false);
 
   const formatCurrency = (amount) => {
     if (!amount) return "Rp 0";
     return `Rp ${amount?.toLocaleString("id-ID")}`;
   };
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["paymentMethodRanking"] }),
+        queryClient.invalidateQueries({ queryKey: ["endOfDayBySku"] }),
+      ]);
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: ["paymentMethodRanking"] }),
+        queryClient.refetchQueries({ queryKey: ["endOfDayBySku"] }),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [queryClient]);
 
   return (
     <View className="flex-1 bg-[#F9FAFB]">
@@ -77,24 +96,47 @@ const SummaryScreen = ({ navigation }) => {
           paddingTop: 16,
           paddingBottom: 100,
           gap: 20,
+          flexGrow: 1,
         }}
         showsVerticalScrollIndicator={true}
         nestedScrollEnabled={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={["#1e3a8a"]}
+            tintColor="#1e3a8a"
+          />
+        }
       >
-        {selectedDate && (
+        {isStateless ? (
+          <Text
+            className="text-xs text-purple-700 px-1"
+            style={{ fontFamily: "gilroyRegular" }}
+          >
+            Mode stateless — ringkasan dari invoice Mongo (bukan dump offline).
+            Filter tanggal pakai tanggal bayar bila ada.
+          </Text>
+        ) : null}
+        {!outlet?.kodeOutlet ? (
+          <Text className="text-center text-amber-700 my-4">
+            Outlet belum siap — buka ulang setelah login.
+          </Text>
+        ) : null}
+        {selectedDate && (outlet?._id || outlet?.kodeOutlet) && (
           <SettlementPrint
-            key={"settlement-print"}
+            key={`settlement-${outlet._id || outlet.kodeOutlet}-${outlet?.mode || ""}`}
             formatCurrency={formatCurrency}
-            storeName={storeName}
+            storeName={outlet?.namaOutlet || ""}
             selectedDate={selectedDate}
           />
         )}
 
-        {selectedDate && (
+        {selectedDate && (outlet?._id || outlet?.kodeOutlet) && (
           <EndOfDayskuView
-            key={"end-of-day-sku-view"}
+            key={`eod-${outlet._id || outlet.kodeOutlet}-${outlet?.mode || ""}`}
             formatCurrency={formatCurrency}
-            storeName={storeName}
+            storeName={outlet?.namaOutlet || ""}
             selectedDate={selectedDate}
           />
         )}

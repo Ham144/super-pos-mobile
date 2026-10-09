@@ -189,7 +189,7 @@ export const useCurrentBill = create((set) => ({
           return;
         }
 
-        // Unik per detik per kasir. ExtDoc NAV max 20; format ini 11.
+        // Unik per detik per kasir. Dipakai sebagai ExtDoc di NAV (max 20); format ini 11.
         const kodeInvoice = `${String(outletCode).slice(0, 2)}${String(kodeKasir).slice(0, 3)}${hhmmss}`;
 
 

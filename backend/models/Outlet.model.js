@@ -78,6 +78,19 @@ const outletSchema = mongoose.Schema({
     ref: "ExternalProductReference",
     default: null,
   },
+  /** Midtrans per outlet (bukan SystemConfig global). */
+  midtransClientKey: {
+    type: String,
+    default: "",
+  },
+  midtransServerKey: {
+    type: String,
+    default: "",
+  },
+  midtransIsProduction: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const Outlet = mongoose.model("Outlet", outletSchema);

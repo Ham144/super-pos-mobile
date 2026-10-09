@@ -1,5 +1,5 @@
 import { createNewUser } from "@/api/authApi";
-import { assignUserToOutlet, getSimpleOuletList } from "@/api/outletApi";
+import {  getSimpleOuletList } from "@/api/outletApi";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import toast, { Toaster } from "react-hot-toast";

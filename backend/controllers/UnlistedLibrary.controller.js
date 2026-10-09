@@ -27,7 +27,6 @@ export const updateConfigUnlistedSource = async (req, res) => {
     });
   }
   try {
-    console.log(req.body);
     const success = await ConfigUnlistedLibrary.findOneAndUpdate(
       { $or: [{ inUse: true }] },
       {

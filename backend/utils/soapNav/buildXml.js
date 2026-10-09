@@ -16,7 +16,7 @@ const escapeXml = (value) => {
     .replace(/'/g, "&apos;");
 };
 
-/** NAV Code[20] — DocumentNo / ExtDoc tidak boleh > 20. */
+/** NAV Code[20] — DocumentNo / kodeInvoice (field SOAP ExtDoc) tidak boleh > 20. */
 export const toNavDocumentNo = (value, maxLen = 20) => {
   const raw = String(value || "");
   if (!raw) return "";
@@ -71,7 +71,8 @@ export const buildSalesOrderAutoPostingShipXml = ({
     xmlField("SalespersonCode", header.salespersonCode),
     xmlField("SellToContact", header.sellToContact),
     xmlField("NoSeries", header.noSeries),
-    xmlField("ExtDoc", header.extDoc),
+    // NAV tag tetap ExtDoc; nilainya = kodeInvoice (bukan field terpisah)
+    xmlField("ExtDoc", header.kodeInvoice),
   ].join("");
 
   const salesLines = lines.map(buildSalesLineXml).join("");
@@ -123,6 +124,7 @@ export const buildWsUndoShipmentXml = ({ docNo, lineNo }) => {
   return wrapEnvelope(body);
 };
 
+// stateless mode outlet - setelah berhasil bayar
 export const buildWsPostInvoiceSOXml = ({ docNo }) => {
   const body = [
     `<WsPostInvoiceSO xmlns="${NAV_CODEUNIT_NS}">`,
@@ -224,7 +226,8 @@ export const buildSoapXml = (operationKey, payload = {}) => {
 /**
  * Map invoice POS → payload SalesOrderAutoPostingShip.
  *
- * Wajib: DocumentNo, SellToCustNo, NoSeries, ExtDoc + line ItemNo/Qty/UnitPrice/LineNo
+ * Wajib: DocumentNo, SellToCustNo, NoSeries, kodeInvoice (+ line ItemNo/Qty/UnitPrice/LineNo).
+ * SOAP NAV tetap kirim tag ExtDoc, diisi dari kodeInvoice.
  * Opsional (diisi bila ada): OrderDate, LocationCode, SalespersonCode, SellToContact,
  *   LineDiscountAmount, Catatan; sisanya boleh kosong.
  */
@@ -299,7 +302,7 @@ export const mapInvoiceToSalesOrderPayload = (
       salespersonCode: toNavDocumentNo(salespersonRaw),
       sellToContact: "",
       noSeries,
-      extDoc: toNavDocumentNo(invoice.kodeInvoice || invoice._id),
+      kodeInvoice: toNavDocumentNo(invoice.kodeInvoice || invoice._id),
     },
     lines,
   };

@@ -286,7 +286,7 @@ router.delete("/deletePrinter/:id", async (req, res) => {
 
 //untuk customer sebelum bayar
 router.post("/printCetakBillCustomer", async (req, res) => {
-  const { config, bill, time } = req.body;
+  const { config, bill, time, outletMode } = req.body;
 
   if (!config?.ipPrinter) {
     return res.status(400).json({ message: "Printer IP tidak diberikan" });
@@ -330,6 +330,7 @@ router.post("/printCetakBillCustomer", async (req, res) => {
       time,
       kodeInvoice: bill?.kodeInvoice,
       navSalesOrderNo: bill?.navSalesOrderNo,
+      outletMode: outletMode || bill?.outletMode || bill?.mode,
     });
 
     if (isSuccess) {
@@ -338,7 +339,10 @@ router.post("/printCetakBillCustomer", async (req, res) => {
       return res.status(400).json({ message: "printer tidak terhubug" });
     }
   } catch (error) {
-    return res.status(400).json({ message: "Gagal mencetak bill customer" });
+    return res.status(error?.statusCode || 400).json({
+      message: error?.message || "Gagal mencetak bill customer",
+      code: error?.code,
+    });
   }
 });
 
@@ -347,7 +351,7 @@ router.post("/printCetakBillCustomer", async (req, res) => {
 //EDC BCA, Transfer, Qris, LinkAja, Dana, Ovo,Grabfood, ShopeeFood
 //note: jangan ubah apa apa database, hanya pakai sinkronisasi
 router.post("/printCetakKuitansi", async (req, res) => {
-  const { config, bill, time } = req.body;
+  const { config, bill, time, outletMode } = req.body;
 
   if (!config?.ipPrinter) {
     return res.status(400).json({ message: "Printer IP tidak diberikan" });
@@ -393,6 +397,8 @@ router.post("/printCetakKuitansi", async (req, res) => {
       navSalesOrderNo: bill?.navSalesOrderNo,
       navSalesInvoiceNo: bill?.navSalesInvoiceNo,
       navInvoiceReturnValue: bill?.navInvoiceReturnValue,
+      nomorTransaksi: bill?.nomorTransaksi,
+      outletMode: outletMode || bill?.outletMode || bill?.mode,
     });
 
     if (isSuccess) {
@@ -401,7 +407,10 @@ router.post("/printCetakKuitansi", async (req, res) => {
       return res.status(400).json({ message: "printer tidak terhubug" });
     }
   } catch (error) {
-    return res.status(400).json({ message: "Gagal mencetak bill customer" });
+    return res.status(error?.statusCode || 400).json({
+      message: error?.message || "Gagal mencetak bill customer",
+      code: error?.code,
+    });
   }
 });
 

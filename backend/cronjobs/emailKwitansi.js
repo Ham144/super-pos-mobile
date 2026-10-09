@@ -165,6 +165,11 @@ const sendKwitansiEmail = async (invoice, transporter, senderEmail) => {
 // Fungsi untuk memproses semua invoice yang belum dikirim
 const processUnsentInvoices = async () => {
   try {
+    console.log(
+      "emailKwitansi: SMTP dinonaktifkan — lewati job. Kwitansi lewat WhatsApp / cetak mobile.",
+    );
+    return;
+    // dead code di bawah (SMTP dihapus dari SystemConfig)
     console.log("Memulai pengiriman bukti pembayaran melalui email...");
     const transporter = await createCurrentSmtpTransporter();
     const smtpConfig = await getEffectiveSystemConfig();

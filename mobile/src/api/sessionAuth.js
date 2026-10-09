@@ -38,6 +38,15 @@ const shouldForceLogout = (error) => {
 
   if (status === 401) return true;
   if (code === "USER_NOT_FOUND") return true;
+  // REVOKED: selalu logout (authorize.js) — hentikan half-session / reload loop
+  if (code === "OUTLET_ACCESS_REVOKED") return true;
+  // OUTLET_REQUIRED: logout di API biasa; getUserInfo dibiarkan ke Index (Alert + clear)
+  if (
+    code === "OUTLET_REQUIRED" &&
+    !/\/api\/v1\/auth\/getUserInfo/i.test(url)
+  ) {
+    return true;
+  }
   if (/tidak ditemukan di database/i.test(message)) return true;
 
   return false;

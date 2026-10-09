@@ -1,5 +1,84 @@
 import httpntlm from "httpntlm";
 
+const extractSoapFaultString = (xml = "") => {
+  const match = String(xml).match(
+    /<(?:\w+:)?faultstring\b[^>]*>([\s\S]*?)<\/(?:\w+:)?faultstring>/i,
+  );
+  if (!match?.[1]) return null;
+  return String(match[1])
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+};
+
+const extractSoapFaultCode = (xml = "") => {
+  const match = String(xml).match(
+    /<(?:\w+:)?faultcode\b[^>]*>([\s\S]*?)<\/(?:\w+:)?faultcode>/i,
+  );
+  return match?.[1]?.replace(/^.*:/, "").trim() || null;
+};
+
+/** Ubah fault NAV mentah jadi pesan singkat untuk kasir/admin. */
+export const beautifySoapNavFaultMessage = (faultString = "", faultCode = "") => {
+  const text = String(faultString || "").trim();
+  const code = String(faultCode || "");
+  const lower = text.toLowerCase();
+
+  // Reservation / dialog callback (sering muncul di ship)
+  const reservation = text.match(
+    /reservation entries exist for the item with No\.\s*=\s*([^,\s]+).*Location Code\s*=\s*([^,\s]*)/i,
+  );
+  if (reservation || lower.includes("reservation entries exist")) {
+    const itemNo = reservation?.[1]?.trim() || "?";
+    const location = reservation?.[2]?.trim() || "?";
+    return (
+      `NAV menolak ship: item ${itemNo} di lokasi ${location} masih punya reservation entry. ` +
+      `Selesaikan/hapus reservation di NAV dulu, lalu cetak bill lagi.`
+    );
+  }
+
+  if (
+    code.includes("NavNCLCallbackNotAllowedException") ||
+    lower.includes("client callback") ||
+    lower.includes("confirmation dialog")
+  ) {
+    const dialog = text.match(/confirmation dialog box:\s*(.+)$/i);
+    const detail = (dialog?.[1] || text).slice(0, 220);
+    return `NAV meminta konfirmasi (tidak bisa lewat Web Service): ${detail}`;
+  }
+
+  if (lower.includes("insufficient") || lower.includes("not enough inventory")) {
+    return `Stok NAV tidak cukup: ${text.slice(0, 220)}`;
+  }
+
+  if (text) {
+    return `NAV error: ${text.slice(0, 280)}`;
+  }
+  return null;
+};
+
+export const beautifySoapNavHttpError = (statusCode, responseBody = "") => {
+  const faultString = extractSoapFaultString(responseBody);
+  const faultCode = extractSoapFaultCode(responseBody);
+  const pretty =
+    beautifySoapNavFaultMessage(faultString, faultCode) ||
+    `SOAP NAV gagal (${statusCode})`;
+
+  const err = new Error(pretty);
+  // 500 dari NAV → tampilkan ke client sebagai 502/400 bisnis, jangan raw 500 stack
+  err.statusCode =
+    statusCode >= 500 ? 409 : statusCode >= 400 ? statusCode : 502;
+  err.code = "NAV_SOAP_FAULT";
+  err.faultCode = faultCode;
+  err.faultString = faultString;
+  err.responseBody = responseBody;
+  return err;
+};
+
 const postSoapRequest = ({ url, username, password, body, soapAction }) =>
   new Promise((resolve, reject) => {
     httpntlm.post(
@@ -23,11 +102,7 @@ const postSoapRequest = ({ url, username, password, body, soapAction }) =>
         const responseBody = response?.body ?? "";
 
         if (statusCode >= 400) {
-          const err = new Error(
-            `SOAP NAV gagal (${statusCode}): ${responseBody.slice(0, 500)}`,
-          );
-          err.statusCode = statusCode;
-          err.responseBody = responseBody;
+          const err = beautifySoapNavHttpError(statusCode, responseBody);
           reject(err);
           return;
         }

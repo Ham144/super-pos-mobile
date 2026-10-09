@@ -12,6 +12,7 @@ import { stackTracingSku } from "../utils/stackTracingSku.js";
 import { sendWhatsappByFonnte } from "../utils/whatsappSender.js";
 import { buildDefaultStatelessBillService } from "../controllers/statelessBill.controller.js";
 import { resolveWebVoidPath } from "../utils/statelessBill/webVoidStrategy.js";
+import { buildInvoiceOutletMatch } from "../utils/invoiceOutletFilter.js";
 
 // total qty semua baris di currentBill
 const totalQtyBill = (bills = []) =>
@@ -35,12 +36,20 @@ const router = Router();
 //untuk mobile perlu kode outlet biar ga berat ambil semua
 router.get("/getAllInvoice", async (req, res) => {
   try {
-    const userId = req.user.userId;
-    const myOutlet = await Outlet.findOne({
-      kasirList: {
-        $in: [userId],
-      },
-    });
+    const userId = req.user?.userId || req.userId;
+    const user = await User.findById(userId).select("currentOutlet");
+
+    let myOutlet = null;
+    if (user?.currentOutlet) {
+      myOutlet = await Outlet.findById(user.currentOutlet).select(
+        "kodeOutlet namaOutlet",
+      );
+    }
+    if (!myOutlet) {
+      myOutlet = await Outlet.findOne({
+        kasirList: { $in: [userId] },
+      }).select("kodeOutlet namaOutlet");
+    }
 
     if (!myOutlet) {
       return res.status(400).json({
@@ -49,14 +58,14 @@ router.get("/getAllInvoice", async (req, res) => {
       });
     }
 
-    const data = await Invoice.find({
-      kodeInvoice: {
-        $regex: `^${myOutlet.kodeOutlet}`,
-        $options: "i", // pakai "i" jika mau case-insensitive, atau hapus jika case-sensitive
-      },
-    })
+    const limit = Math.min(Number(req.query.limit) || 500, 500);
+    // Jangan ^kodeOutlet di kodeInvoice (hanya 2 char). Pakai outlet ObjectId.
+    const outletMatch = await buildInvoiceOutletMatch(
+      req.query.outletId || myOutlet._id || myOutlet.kodeOutlet,
+    );
+    const data = await Invoice.find(outletMatch)
       .sort({ createdAt: -1 })
-      .limit(50);
+      .limit(limit);
 
     return res.json({ message: "berhasil mendapatkan data invoice", data });
   } catch (error) {
@@ -85,85 +94,80 @@ router.get("/getInvoiceFilterComplex", async (req, res) => {
       sortOrder = "desc",
     } = req.query;
 
-    // Buat filter dasar
-    let filter = {};
+    // Filter digabung via $and supaya $or outlet / void / search tidak saling menimpa
+    const andClauses = [];
 
-    // Filter berdasarkan outlet
+    // Outlet: kodeInvoice baru singkat (MNYA6…) tidak diawali kodeOutlet penuh.
+    // Cocokkan _id (MNG2_JUAL-…), field outlet, atau legacy kodeInvoice ^kodeOutlet.
     if (kodeOutlet) {
-      // Cari invoice yang kodeInvoice-nya dimulai dengan kodeOutlet
-      filter.kodeInvoice = { $regex: `^${kodeOutlet}`, $options: "i" };
+      const outletDoc = await Outlet.findOne({ kodeOutlet })
+        .select("_id")
+        .lean();
+      const escaped = String(kodeOutlet).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const outletOr = [
+        { _id: { $regex: `^${escaped}-`, $options: "i" } },
+        { kodeInvoice: { $regex: `^${escaped}`, $options: "i" } },
+      ];
+      if (outletDoc?._id) {
+        outletOr.push({ outlet: outletDoc._id });
+      }
+      andClauses.push({ $or: outletOr });
       console.log("Menggunakan filter kodeOutlet:", kodeOutlet);
     }
 
-    // Filter berdasarkan SPG
     if (spg) {
-      filter.spg = spg;
+      andClauses.push({ spg });
     }
 
-    // Filter berdasarkan Kasir
     if (kasir) {
-      filter.salesPerson = kasir;
+      andClauses.push({ salesPerson: kasir });
     }
 
-    // Filter kasus isVoid=true (tab dibatalkan)
     if (isVoid === "true") {
-      // Hanya ambil dokumen yang punya isVoid=true
-      filter.isVoid = true;
+      andClauses.push({ isVoid: true });
       console.log("Filter: Dibatalkan (isVoid = true)");
-    }
-    // Filter kasus isVoid=false (tab selesai atau tertunda)
-    else if (isVoid === "false") {
-      // Ambil dokumen yang punya isVoid=false ATAU yang tidak punya field isVoid sama sekali
-      filter.$or = [{ isVoid: false }, { isVoid: { $exists: false } }];
-
-      // Tab Selesai: done=true
+    } else if (isVoid === "false") {
+      andClauses.push({
+        $or: [{ isVoid: false }, { isVoid: { $exists: false } }],
+      });
       if (done === "true") {
-        filter.done = true;
+        andClauses.push({ done: true });
         console.log(
           "Filter: Selesai (isVoid = false atau tidak ada, done = true)",
         );
-      }
-      // Tab Tertunda: done=false
-      else if (done === "false") {
-        // Dokumen dengan done=false atau done tidak ada sama sekali
-        // Kita perlu menggunakan $and karena sudah ada $or untuk isVoid
-        filter.$and = [
-          { $or: filter.$or }, // Tetap pertahankan $or untuk isVoid
-          { $or: [{ done: false }, { done: { $exists: false } }] },
-        ];
-        // Hapus $or di level luar karena sudah dimasukkan ke $and
-        delete filter.$or;
-      }
-      // Jika tidak ada done, tetap pakai filter isVoid saja
-      else {
+      } else if (done === "false") {
+        andClauses.push({
+          $or: [{ done: false }, { done: { $exists: false } }],
+        });
+        console.log("Filter: Tertunda (done = false)");
+      } else {
         console.log("Filter: isVoid = false atau tidak ada, tanpa nilai done");
       }
     }
-    // Jika tidak ada isVoid atau done (tab semua), tidak tambahkan filter apapun
 
-    const startDatePoint = new Date(startDate).setHours(0, 0, 0, 0);
-    const endDatePoint = new Date(endDate).setHours(23, 59, 59, 999);
-
-    // Filter berdasarkan tanggal
     if (startDate && endDate) {
-      filter.createdAt = {
-        $gte: startDatePoint,
-        $lte: endDatePoint,
-      };
+      const startDatePoint = new Date(startDate).setHours(0, 0, 0, 0);
+      const endDatePoint = new Date(endDate).setHours(23, 59, 59, 999);
+      andClauses.push({
+        createdAt: {
+          $gte: startDatePoint,
+          $lte: endDatePoint,
+        },
+      });
     }
 
-    // Filter berdasarkan pencarian
     if (search) {
-      filter.$or = [
-        { kodeInvoice: { $regex: search?.trim(), $options: "i" },  },
-        { _id: { $regex: search?.trim(), $options: "i" } },
-        {
-          navSalesOrderNo: {
-            $regex: search?.trim(), $options: "i"
-          }
-        }
-      ];
+      const q = String(search).trim();
+      andClauses.push({
+        $or: [
+          { kodeInvoice: { $regex: q, $options: "i" } },
+          { _id: { $regex: q, $options: "i" } },
+          { navSalesOrderNo: { $regex: q, $options: "i" } },
+        ],
+      });
     }
+
+    const filter = andClauses.length ? { $and: andClauses } : {};
 
     // Konfigurasi sort
     const sortConfig = { [sortBy]: sortOrder === "asc" ? 1 : -1 };

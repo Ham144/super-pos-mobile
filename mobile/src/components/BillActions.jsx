@@ -42,26 +42,38 @@ export const BillActions = ({
   const { paymentMethod, spg, discountApprovalStatus } = useCurrentBill();
   const isDiscountPending = !done && discountApprovalStatus === "pending";
   const isDiscountRejected = !done && discountApprovalStatus === "rejected";
+  const isDiscountApproved =
+    !done &&
+    discountApprovalStatus === "approved" &&
+    isPrintedCustomerBilling;
 
   return (
     <View>
       <View className="gap-2">
-        {(isDiscountPending || isDiscountRejected) && (
+        {(isDiscountPending || isDiscountRejected || isDiscountApproved) && (
           <View
             className={`rounded-lg px-3 py-2 border ${
               isDiscountPending
                 ? "bg-orange-50 border-orange-300"
-                : "bg-red-50 border-red-300"
+                : isDiscountRejected
+                  ? "bg-red-50 border-red-300"
+                  : "bg-green-50 border-green-300"
             }`}
           >
             <Text
               className={`text-xs font-semibold ${
-                isDiscountPending ? "text-orange-700" : "text-red-700"
+                isDiscountPending
+                  ? "text-orange-700"
+                  : isDiscountRejected
+                    ? "text-red-700"
+                    : "text-green-700"
               }`}
             >
               {isDiscountPending
-                ? "Menunggu approve diskon admin. Setelah disetujui, tekan Cetak Bill (Customer) lagi."
-                : "Diskon ditolak admin. Ubah diskon lalu Cetak Bill (Customer) lagi."}
+                ? "Menunggu approve diskon admin. Bayar dikunci sampai disetujui."
+                : isDiscountRejected
+                  ? "Diskon ditolak admin. Bill di-void — buat transaksi baru."
+                  : "Diskon disetujui. Silakan Bayar."}
             </Text>
           </View>
         )}

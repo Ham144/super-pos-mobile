@@ -4,7 +4,7 @@ export const environment = "production";
 // export const environment = "development";
 
 export const BACKEND_URLS = {
-  production: "http://192.168.169.12:3003",
+  production: "http://192.168.169.35:3003",
   development: "http://192.168.21.193:3003",
 };
 

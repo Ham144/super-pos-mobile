@@ -388,7 +388,7 @@ const Outlet = () => {
                   <th className="px-4 py-4 text-left text-sm font-semibold">
                     Deskripsi
                   </th>
-                  <th className="px-4 py-4 text-left text-sm font-semibold">
+                  {/* <th className="px-4 py-4 text-left text-sm font-semibold">
                     <div className="flex items-center gap-1">
                       Pendapatan
                       <div
@@ -398,7 +398,7 @@ const Outlet = () => {
                         <ShieldQuestion className="w-4 h-4 text-blue-200" />
                       </div>
                     </div>
-                  </th>
+                  </th> */}
                   <th className="px-4 py-4 text-left text-sm font-semibold">
                     <div className="flex items-center gap-1">
                       Akses Login
@@ -465,7 +465,7 @@ const Outlet = () => {
                     <td className="px-4 py-4 text-sm text-gray-600 max-w-[150px] truncate">
                       {outlet.description || "-"}
                     </td>
-                    <td className="px-4 py-4">
+                    {/* <td className="px-4 py-4">
                       <span className="font-semibold text-green-600">
                         {outlet.pendapatan
                           ? Intl.NumberFormat("id-ID", {
@@ -474,7 +474,7 @@ const Outlet = () => {
                             }).format(Number(outlet.pendapatan))
                           : "Rp 0"}
                       </span>
-                    </td>
+                    </td> */}
                     <td className="px-4 py-4">
                       <div className="flex flex-wrap gap-1 max-w-[200px]">
                         {userList?.data

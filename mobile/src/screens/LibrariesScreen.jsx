@@ -18,6 +18,7 @@ import {
   useLoading,
   useOutlet,
   useLiveStockRevision,
+  isAddItemLocked,
 } from "../store";
 import OptionInventoriesModal from "../components/OptionInventoriesModal";
 import FilterInventories from "../components/FilterInventories";
@@ -26,8 +27,10 @@ import {
   filterVisibleInventories,
   loadRemovedInventorySkus,
 } from "../utils/inventoryFilters";
-import { getAllInventoriesOnlineInitial } from "../api";
+import { getAllInventoriesOnlineInitial, getUserInfo } from "../api";
 import { MODE_OUTLET } from "../constant";
+import { applyServerSession } from "../utils/reconcileOutletSession";
+import { useOnlineSync } from "../hooks/useOnlineSync";
 
 const PAGE_LIMIT = 50;
 /** Poll halaman yang sedang terlihat — bukan dump katalog penuh. */
@@ -55,10 +58,16 @@ const LibrariesScreen = () => {
   const [userInfo, setUserInfo] = useState();
 
   const { _id, addToCurrentBill, createCurrentBill, done } = useCurrentBill();
+  const addItemLocked = useCurrentBill((s) => isAddItemLocked(s));
   const { inventoriesOffline: inventoriList, setInventoriesOffline } =
     useInventoriesOffline();
   const { outlet } = useOutlet();
   const liveStockRevision = useLiveStockRevision((s) => s.revision);
+  const { handleSinkronisasi } = useOnlineSync();
+  const reconcileInFlightRef = useRef(false);
+  const fetchInFlightRef = useRef(false);
+  /** Naik tiap fetch non-append — hasil stale (poll vs pull) diabaikan. */
+  const fetchGenerationRef = useRef(0);
 
   const [filteredInventories, setFilteredInventories] = useState([]);
   const searchTimeout = useRef(null);
@@ -71,6 +80,30 @@ const LibrariesScreen = () => {
   // Prefer outlet store — jangan default ke offline sebelum mode ketahuan
   const isStateless = outlet?.mode === MODE_OUTLET.stateless;
 
+  /** Saat masih tampil sebagai stateless, cek server — bisa sudah diganti ke offline. */
+  const reconcileOutletIfNeeded = useCallback(async () => {
+    if (reconcileInFlightRef.current) return null;
+    reconcileInFlightRef.current = true;
+    try {
+      const payload = await getUserInfo();
+      if (!payload?.outlet && !payload?.userInfo?.currentOutlet) return null;
+      const result = await applyServerSession(payload);
+      if (result?.needsResync && handleSinkronisasi) {
+        try {
+          await handleSinkronisasi();
+        } catch (e) {
+          console.warn("Auto sync setelah reconcile mode gagal:", e);
+        }
+      }
+      return result;
+    } catch (e) {
+      console.warn("Reconcile outlet di LibrariesScreen gagal:", e);
+      return null;
+    } finally {
+      reconcileInFlightRef.current = false;
+    }
+  }, [handleSinkronisasi]);
+
   const normalizeInventories = (list = []) =>
     Array.from(
       new Map(
@@ -81,28 +114,62 @@ const LibrariesScreen = () => {
     );
 
   const fetchLiveInventories = useCallback(
-    async ({ page = 1, append = false, searchKey = "" } = {}) => {
+    async ({
+      page = 1,
+      append = false,
+      searchKey = "",
+      force = false,
+    } = {}) => {
+      // Poll/bootstrap: skip jika sudah ada fetch. Pull-to-refresh: force=true.
+      if (fetchInFlightRef.current && !append && !force) return;
+
+      let generation = fetchGenerationRef.current;
+      if (!append) {
+        generation = ++fetchGenerationRef.current;
+        fetchInFlightRef.current = true;
+      }
       setIsLoadingLive(true);
       try {
-        // Stateless: buang cache inventori lokal — stok selalu dari API+NAV
-        await AsyncStorage.removeItem("inventories");
-        useInventoriesOffline.setState({ inventoriesOffline: [] });
+        // Hanya di refresh halaman 1: cek apakah admin sudah ganti ke offline
+        if (!append && page === 1) {
+          const reconciled = await reconcileOutletIfNeeded();
+          if (reconciled?.mode === MODE_OUTLET.offline) {
+            // Jangan kosongkan list — bootstrap offline effect akan isi dari dump
+            return;
+          }
+        }
 
         const response = await getAllInventoriesOnlineInitial(
           page,
           PAGE_LIMIT,
           searchKey,
         );
+
+        // Pull baru / poll berikutnya sudah jalan — abaikan hasil ini
+        if (!append && generation !== fetchGenerationRef.current) return;
+
         const pageData = normalizeInventories(response?.data || []);
         const totalItems = Number(response?.totalItems || 0);
+        // hasMore dari BE (hitung Mongo sebelum filter qty NAV 0) — jangan berhenti
+        // hanya karena halaman ini kosong setelah filter stok.
+        const apiHasMore =
+          typeof response?.hasMore === "boolean"
+            ? response.hasMore
+            : page * PAGE_LIMIT < totalItems;
 
+        // Ganti atomik — jangan wipe list sebelum data datang (flash empty saat lock/poll)
         setFilteredInventories((prev) => {
+          if (!append && pageData.length === 0 && prev.length > 0) {
+            // Response kosong transient — pertahankan list lama
+            return prev;
+          }
           const merged = append ? [...prev, ...pageData] : pageData;
           return normalizeInventories(merged);
         });
         setLivePage(page);
-        setLiveHasMore(page * PAGE_LIMIT < totalItems && pageData.length > 0);
+        setLiveHasMore(apiHasMore);
       } catch (error) {
+        if (!append && generation !== fetchGenerationRef.current) return;
         console.log(error);
         ToastAndroid.show(
           error?.response?.data?.message ||
@@ -111,11 +178,13 @@ const LibrariesScreen = () => {
           ToastAndroid.LONG,
         );
       } finally {
+        if (!append && generation === fetchGenerationRef.current) {
+          fetchInFlightRef.current = false;
+        }
         setIsLoadingLive(false);
-        setRefreshing(false);
       }
     },
-    [],
+    [reconcileOutletIfNeeded],
   );
 
   const refreshLivePage = useCallback(() => {
@@ -200,7 +269,7 @@ const LibrariesScreen = () => {
       setUserInfo(userInfoRaw ? JSON.parse(userInfoRaw) : null);
 
       if (outlet?.mode === MODE_OUTLET.stateless) {
-        setFilteredInventories([]);
+        // Jangan setFilteredInventories([]) dulu — flash "Tidak ada inventori"
         await fetchLiveInventories({ page: 1, append: false, searchKey: "" });
         return;
       }
@@ -278,10 +347,40 @@ const LibrariesScreen = () => {
     });
   };
 
-  const onRefresh = () => {
-    if (!isStateless) return;
+  const onRefresh = async () => {
     setRefreshing(true);
-    refreshLivePage();
+    try {
+      if (isStateless) {
+        // force: jangan di-skip oleh poll 30s yang sedang in-flight
+        await fetchLiveInventories({
+          page: 1,
+          append: false,
+          searchKey: filterRef.current.searchKey || "",
+          force: true,
+        });
+        return;
+      }
+      // Offline: muat ulang dump AsyncStorage
+      const storedInventories = JSON.parse(
+        (await AsyncStorage.getItem("inventories")) || "[]",
+      );
+      const removedSkus = await loadRemovedInventorySkus(AsyncStorage);
+      const visibleInventories = filterVisibleInventories(
+        storedInventories,
+        removedSkus,
+      );
+      const uniqueInventories = normalizeInventories(visibleInventories);
+      setInventoriesOffline(uniqueInventories);
+      setFilteredInventories(uniqueInventories);
+    } catch (e) {
+      console.warn("Pull refresh Libraries gagal:", e?.message || e);
+      ToastAndroid.show(
+        e?.message || "Gagal refresh inventory",
+        ToastAndroid.SHORT,
+      );
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleCreateCurrentBill = async (item) => {
@@ -296,6 +395,7 @@ const LibrariesScreen = () => {
       description: item?.description,
       quantity: 1,
       RpHargaDasar: item?.RpHargaDasar?.$numberDecimal ?? item?.RpHargaDasar,
+      RpHargaLowest: item?.RpHargaLowest?.$numberDecimal ?? item?.RpHargaLowest,
       limitQuantity: item.quantity,
       user: userInfo?.username,
     };
@@ -316,6 +416,7 @@ const LibrariesScreen = () => {
       description: item.description,
       quantity: 1,
       RpHargaDasar: item?.RpHargaDasar?.$numberDecimal ?? item?.RpHargaDasar,
+      RpHargaLowest: item?.RpHargaLowest?.$numberDecimal ?? item?.RpHargaLowest,
       limitQuantity: item.quantity,
     };
 
@@ -351,16 +452,23 @@ const LibrariesScreen = () => {
       <View className="flex-1">
       <FlatList
         data={filteredInventories}
-        contentContainerStyle={{ paddingBottom: 10, paddingTop: 50 }}
+        contentContainerStyle={{
+          paddingBottom: 10,
+          paddingTop: addItemLocked ? 88 : 50,
+          flexGrow: 1, // wajib agar pull-to-refresh jalan saat list kosong
+        }}
         maxToRenderPerBatch={30}
         initialNumToRender={20}
-        keyExtractor={(item) => item?.sku}
+        keyExtractor={(item) => item?.sku || item?._id}
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.4}
         refreshControl={
-          isStateless ? (
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-          ) : undefined
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={["#1e3a8a"]}
+            tintColor="#1e3a8a"
+          />
         }
         ListFooterComponent={
           isStateless && isLoadingLive && !refreshing ? (
@@ -369,10 +477,13 @@ const LibrariesScreen = () => {
         }
         renderItem={({ item }) => (
           <TouchableOpacity
-            disabled={done}
+            disabled={done || addItemLocked}
             onPress={() => handleShowOptions(item)}
             className={`flex-row items-center justify-between w-full bg-white shadow-md rounded-lg mb-4 p-4 ${
-              item?.isDisabled || item?.quantity <= 0 || hargaDasar(item) == 0
+              item?.isDisabled ||
+              item?.quantity <= 0 ||
+              hargaDasar(item) == 0 ||
+              addItemLocked
                 ? "opacity-50"
                 : ""
             }`}
@@ -454,7 +565,12 @@ const LibrariesScreen = () => {
                 </View>
               ) : (
                 <TouchableOpacity
-                  disabled={item?.isDisabled || hargaDasar(item) < 1 || done}
+                  disabled={
+                    item?.isDisabled ||
+                    hargaDasar(item) < 1 ||
+                    done ||
+                    addItemLocked
+                  }
                   className="bg-blue-950 rounded-md text-center px-4 py-2 flex items-center justify-center hover:opacity-25"
                   onPress={() => {
                     setTimeout(() => {
@@ -478,15 +594,20 @@ const LibrariesScreen = () => {
           </TouchableOpacity>
         )}
         ListEmptyComponent={() => (
-          <View className="flex items-center justify-center">
+          <View className="flex-1 items-center justify-center py-16 px-4">
             <Text
-              className="text-lg font-bold text-gray-800"
+              className="text-lg font-bold text-gray-800 text-center"
               style={{ fontFamily: "gilroyRegular" }}
             >
-              {isLoadingLive
+              {isLoadingLive || refreshing
                 ? "Memuat inventori..."
                 : "Tidak Ada Inventori yang bisa ditampilkan"}
             </Text>
+            {!isLoadingLive && !refreshing ? (
+              <Text className="text-sm text-gray-500 mt-2 text-center">
+                Tarik ke bawah untuk memuat ulang
+              </Text>
+            ) : null}
           </View>
         )}
         windowSize={5}

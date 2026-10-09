@@ -6,8 +6,20 @@
  * persist the bill as pending approval and do NOT call NAV SOAP.
  */
 
-const toNum = (v) =>
-  Number(v != null && typeof v === "object" ? v.$numberDecimal : v);
+/** Number dari number / string / Decimal128 / { $numberDecimal }. */
+const toNum = (v) => {
+  if (v == null || v === "") return NaN;
+  if (typeof v === "number") return v;
+  if (typeof v === "object") {
+    if (v.$numberDecimal != null) return Number(v.$numberDecimal);
+    if (typeof v.toString === "function") {
+      const n = Number(String(v.toString()).replace(/[^\d.-]/g, ""));
+      return n;
+    }
+  }
+  const n = Number(String(v).replace(/[^\d.-]/g, ""));
+  return n;
+};
 
 // Mobile menyimpan persen sebagai pecahan (0.1 = 10%); nilai > 1 dianggap persen (10 = 10%)
 export const discountFraction = (pct) => {
@@ -46,13 +58,13 @@ export const effectiveUnitPrice = (line, diskon = []) => {
 };
 
 export const lineNeedsDiscountApproval = (line, webPrice, diskon = []) => {
-  const web = Number(webPrice ?? line?.RpHargaLowest);
+  const web = toNum(webPrice ?? line?.RpHargaLowest);
   if (!Number.isFinite(web) || web <= 0) return false;
 
   const retail = effectiveUnitPrice(line, diskon);
   if (!Number.isFinite(retail)) return false;
 
-  return retail < web;
+  return retail < web - 0.5;
 };
 
 /**
@@ -71,13 +83,14 @@ export const billNeedsDiscountApproval = (bill, webPriceBySku = {}) => {
     return false;
   }
 
-  return currentBill.some((line) =>
-    lineNeedsDiscountApproval(
-      line,
-      webPriceBySku[line.sku] ?? line.RpHargaLowest,
-      diskon,
-    ),
-  );
+  return currentBill.some((line) => {
+    const skuKey = String(line.sku ?? "").trim();
+    const web =
+      webPriceBySku[skuKey] ??
+      webPriceBySku[skuKey.toUpperCase()] ??
+      line.RpHargaLowest;
+    return lineNeedsDiscountApproval(line, web, diskon);
+  });
 };
 
 export const DISCOUNT_APPROVAL_STATUS = {

@@ -34,15 +34,23 @@ const SettlementPrint = ({ formatCurrency, storeName, selectedDate }) => {
     isLoading,
     isError,
   } = useQuery({
-    queryKey: ["paymentMethodRanking", selectedDate],
+    queryKey: [
+      "paymentMethodRanking",
+      selectedDate?.toISOString?.() || selectedDate,
+      outlet?._id,
+      outlet?.kodeOutlet,
+      outlet?.mode,
+    ],
     queryFn: () =>
       getPaymentMethodRanking({
-        startDate: getStartDate(selectedDate),
-        endDate: getEndDate(selectedDate),
+        startDate: getStartDate(selectedDate).toISOString(),
+        endDate: getEndDate(selectedDate).toISOString(),
         transactionStatus: "success",
-        outlet: outlet.kodeOutlet,
+        outlet: outlet?.kodeOutlet,
+        outletId: outlet?._id,
       }),
-    enabled: !!outlet?.kodeOutlet,
+    enabled: Boolean(outlet?._id || outlet?.kodeOutlet),
+    staleTime: 0,
   });
 
   const paymentRankings = paymentMethodData?.data?.paymentMethodRank || [];

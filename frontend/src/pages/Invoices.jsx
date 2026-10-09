@@ -104,8 +104,8 @@ const Invoices = () => {
       onSuccess: (_, { approved }) => {
         toast?.success(
           approved
-            ? "Diskon disetujui. Minta kasir cetak bill lagi."
-            : "Diskon ditolak. Minta kasir ubah diskon lalu cetak bill lagi.",
+            ? "Diskon disetujui. Kasir bisa Bayar."
+            : "Diskon ditolak. Bill di-void (NAV di-undo).",
         );
         queryClient.invalidateQueries({ queryKey: ["invoice"] });
       },
@@ -541,36 +541,38 @@ const Invoices = () => {
   };
 
   const renderInvoiceActions = (invoice) => (
-    <div className="flex justify-center gap-2">
-      <button
-        className="p-2 hover:bg-blue-100 rounded-lg transition-colors tooltip"
-        data-tip="Detail"
-        onClick={() => {
-          document.getElementById("modalDetailInvoice").showModal();
-          setShowDetail(invoice);
-        }}
-      >
-        <Eye className="w-4 h-4 text-blue-600" />
-      </button>
-      {!invoice.isVoid && invoice?.done && invoice.requestingVoid && (
+    <div className="flex flex-col items-center gap-1.5 min-w-[7rem]">
+      <div className="flex justify-center gap-1">
         <button
-          className="p-2 hover:bg-red-100 rounded-lg transition-colors tooltip"
-          data-tip="Void"
+          className="p-2 hover:bg-blue-100 rounded-lg transition-colors tooltip"
+          data-tip="Detail"
           onClick={() => {
-            setSelectedInvoice(invoice._id);
-            document.getElementById("void").checked = true;
+            document.getElementById("modalDetailInvoice").showModal();
+            setShowDetail(invoice);
           }}
         >
-          <Ban className="w-4 h-4 text-red-600" />
+          <Eye className="w-4 h-4 text-blue-600" />
         </button>
-      )}
+        {!invoice.isVoid && invoice?.done && invoice.requestingVoid && (
+          <button
+            className="p-2 hover:bg-red-100 rounded-lg transition-colors tooltip"
+            data-tip="Void"
+            onClick={() => {
+              setSelectedInvoice(invoice._id);
+              document.getElementById("void").checked = true;
+            }}
+          >
+            <Ban className="w-4 h-4 text-red-600" />
+          </button>
+        )}
+      </div>
       {!invoice.isVoid &&
         !invoice.done &&
         invoice.discountApprovalStatus === "pending" && (
-          <>
+          <div className="flex flex-col gap-1 w-full">
             <button
-              className="p-2 hover:bg-green-100 rounded-lg transition-colors tooltip"
-              data-tip="Approve Diskon"
+              type="button"
+              className="btn btn-xs btn-success text-white gap-1"
               disabled={isApprovingDiscount}
               onClick={() => {
                 if (
@@ -578,27 +580,37 @@ const Invoices = () => {
                     `Setujui diskon di bawah harga web untuk ${invoice.kodeInvoice}?`,
                   )
                 ) {
-                  handleApproveDiscount({ invoiceId: invoice._id, approved: true });
+                  handleApproveDiscount({
+                    invoiceId: invoice._id,
+                    approved: true,
+                  });
                 }
               }}
             >
-              <CheckCircle className="w-4 h-4 text-green-600" />
+              <CheckCircle className="w-3.5 h-3.5" />
+              Approve
             </button>
             <button
-              className="p-2 hover:bg-orange-100 rounded-lg transition-colors tooltip"
-              data-tip="Tolak Diskon"
+              type="button"
+              className="btn btn-xs btn-warning gap-1"
               disabled={isApprovingDiscount}
               onClick={() => {
                 if (
-                  window.confirm(`Tolak diskon untuk ${invoice.kodeInvoice}?`)
+                  window.confirm(
+                    `Tolak diskon untuk ${invoice.kodeInvoice}? Bill akan di-void dan shipment NAV di-undo.`,
+                  )
                 ) {
-                  handleApproveDiscount({ invoiceId: invoice._id, approved: false });
+                  handleApproveDiscount({
+                    invoiceId: invoice._id,
+                    approved: false,
+                  });
                 }
               }}
             >
-              <XCircle className="w-4 h-4 text-orange-600" />
+              <XCircle className="w-3.5 h-3.5" />
+              Tolak
             </button>
-          </>
+          </div>
         )}
     </div>
   );
@@ -1230,10 +1242,10 @@ const Invoices = () => {
                 <table className="w-full">
                   <thead className="bg-gradient-to-r from-blue-50 to-blue-100/50">
                     <tr>
-                      <th className="w-12 px-4 py-3"></th>
                       <th className="px-4 py-3 text-center text-xs font-semibold text-blue-800 uppercase tracking-wider">
                         Aksi
                       </th>
+                      <th className="w-12 px-4 py-3"></th>
                       <th
                         className="px-4 py-3 text-left text-xs font-semibold text-blue-800 uppercase tracking-wider cursor-pointer hover:bg-blue-200/50"
                         onClick={() => setsortBy("invoice")}

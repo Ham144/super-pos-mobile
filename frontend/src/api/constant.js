@@ -1,10 +1,10 @@
 export const APP_NAME = "CSI SUPER POS";
 export const APP_DESC = "Sistem POS by CSI untuk penjualan di outlet dan event besar"
 
-export const PROD_URL = "http://192.168.169.12:3003";
+export const PROD_URL = "http://192.168.169.35:3003";
 const DEV_URL = "http://192.168.21.193:3003";
 
-export const NODE_ENV = window.location.hostname.endsWith("192.168.169.12")
+export const NODE_ENV = window.location.hostname.endsWith("192.168.169.35")
   ? "production"
   : "development";
 
@@ -118,7 +118,7 @@ export const mockPages = [
   {
     originalPath: "/midtrans_config",
     description:
-      "Page untuk mengatur PAYMENT_MIDTRANS_CLIENT_KEY / SERVER_KEY di database",
+      "Petunjuk Midtrans — key disimpan per outlet (Outlet → Integrasi)",
   },
   {
     originalPath: "/ldap_config",
@@ -684,20 +684,10 @@ export const PurchaseOrderTemplate = [
 
 // used by modalCreateNewAccount (default deny for new app users)
 export const blockedAccess = [
-  "/item_library",
-  "/promo",
-  "/diskon",
-  "/voucher",
-  "/voucher/generation",
-  "/brands",
   "/all_account",
   "/outlet_list",
   "/payment_method",
-  "/printer_config",
-  "/email_config",
   "/whatsapp_config",
   "/midtrans_config",
   "/ldap_config",
-  "/report_list",
-  "/stack_trace",
 ];

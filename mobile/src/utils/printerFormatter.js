@@ -21,17 +21,20 @@ const printerFormatter = {
         : left.padEnd(leftWidth);
     middle = middle.padStart(middleWidth);
     right = right.padStart(rightWidth);
-
+    
     return `${left}${middle}${right}`;
   },
 
-  // Helper function to format with dynamic space
+  // Helper: label kiri, value kanan. Nilai panjang di-truncate agar tidak nempel label.
   formatWithSpace: (label, value, paperWidth = 46) => {
-    const labelLength = label?.length || 1;
-    const valueLength = value?.length || 1;
-    const space = paperWidth - labelLength - valueLength;
-    const spaceString = " ".repeat(space > 0 ? space : 0); // Buat spasi dinamis
-    return `${label}${spaceString || "-"}${value || "-"}`;
+    const safeLabel = String(label ?? "").trim() || "-";
+    let safeValue = String(value ?? "").trim() || "-";
+    const maxValueLen = Math.max(8, paperWidth - safeLabel.length - 1);
+    if (safeValue.length > maxValueLen) {
+      safeValue = `${safeValue.slice(0, Math.max(1, maxValueLen - 3))}...`;
+    }
+    const gap = Math.max(1, paperWidth - safeLabel.length - safeValue.length);
+    return `${safeLabel}${" ".repeat(gap)}${safeValue}`;
   },
 };
 

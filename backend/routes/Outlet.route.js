@@ -103,8 +103,14 @@ router.post("/registerOutlet", async (req, res) => {
 //detail outlet list
 router.get("/getAllOutlet", async (req, res) => {
   try {
-    const data = await Outlet.find({});
-    return res.json({ data });
+    const { sanitizeOutletMidtransForAdmin } = await import(
+      "../utils/midtrans.js"
+    );
+    const data = await Outlet.find({}).lean();
+    // Jangan kirim plaintext Midtrans key ke browser admin
+    return res.json({
+      data: data.map((o) => sanitizeOutletMidtransForAdmin(o)),
+    });
   } catch (error) {
     console.log(error);
     return res.status(500).json({ message: "gagal mendapatkan outlet list" });
@@ -168,6 +174,66 @@ router.put("/edit", async (req, res) => {
         req.body.defaultSellToCustName || "";
     }
 
+    // Midtrans per outlet — jangan overwrite dengan mask / string kosong
+    const looksMasked = (v) =>
+      typeof v === "string" &&
+      (v.includes("***") || v.includes("*".repeat(4)) || /^\*+$/.test(v));
+    const incomingClient =
+      req.body.midtransClientKey !== undefined
+        ? String(req.body.midtransClientKey || "").trim()
+        : undefined;
+    const incomingServer =
+      req.body.midtransServerKey !== undefined
+        ? String(req.body.midtransServerKey || "").trim()
+        : undefined;
+    // Kosong / mask = "jangan ubah key tersimpan"
+    if (
+      incomingClient !== undefined &&
+      incomingClient &&
+      !looksMasked(incomingClient)
+    ) {
+      updateFields.midtransClientKey = incomingClient;
+    }
+    if (
+      incomingServer !== undefined &&
+      incomingServer &&
+      !looksMasked(incomingServer)
+    ) {
+      updateFields.midtransServerKey = incomingServer;
+    }
+    if (req.body.midtransIsProduction !== undefined) {
+      updateFields.midtransIsProduction = Boolean(req.body.midtransIsProduction);
+    }
+    if (
+      updateFields.midtransClientKey !== undefined ||
+      updateFields.midtransServerKey !== undefined ||
+      updateFields.midtransIsProduction !== undefined
+    ) {
+      const nextClient =
+        updateFields.midtransClientKey !== undefined
+          ? updateFields.midtransClientKey
+          : currentOutlet.midtransClientKey || "";
+      const nextServer =
+        updateFields.midtransServerKey !== undefined
+          ? updateFields.midtransServerKey
+          : currentOutlet.midtransServerKey || "";
+      // Ada key (baru atau lama) → wajib sebaya + cocok checkbox Production
+      if (nextClient || nextServer) {
+        const { assertMidtransKeyEnvironment } = await import(
+          "../utils/midtrans.js"
+        );
+        assertMidtransKeyEnvironment({
+          serverKey: nextServer,
+          clientKey: nextClient,
+          isProductionOverride:
+            updateFields.midtransIsProduction !== undefined
+              ? updateFields.midtransIsProduction
+              : Boolean(currentOutlet.midtransIsProduction),
+          enforceProductionFlag: true,
+        });
+      }
+    }
+
     if (req.body.kasirList !== undefined) {
       updateFields.kasirList = req.body.kasirList.filter(
         (item) => item !== "" && item !== undefined && item != null,
@@ -176,10 +242,22 @@ router.put("/edit", async (req, res) => {
 
     await Outlet.findByIdAndUpdate(_id, { $set: updateFields });
 
+    if (
+      updateFields.midtransClientKey !== undefined ||
+      updateFields.midtransServerKey !== undefined ||
+      updateFields.midtransIsProduction !== undefined
+    ) {
+      const { clearMidtransKeyCache } = await import("../utils/midtrans.js");
+      clearMidtransKeyCache(_id);
+    }
+
     return res.json({ message: "success" });
   } catch (error) {
     console.log(error);
-    return res.status(400).json({ message: "failed" });
+    return res.status(error.statusCode || 400).json({
+      message: error.message || "failed",
+      code: error.code,
+    });
   }
 });
 
@@ -223,7 +301,10 @@ router.get("/getOutlet/:userId", async (req, res) => {
         .json({ message: "akun ini belum terhubung ke outlet manapun" });
     }
 
-    const payload = outletDB.toObject ? outletDB.toObject() : { ...outletDB };
+    const { stripOutletMidtransSecrets } = await import("../utils/midtrans.js");
+    const payload = stripOutletMidtransSecrets(
+      outletDB.toObject ? outletDB.toObject() : { ...outletDB },
+    );
 
     // Lengkapi default customer dari Soap.defaults bila field outlet masih kosong
     if (

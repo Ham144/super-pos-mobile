@@ -105,10 +105,9 @@ export default function CustomsScreen() {
           </View>
         </View>
       ) : (
-        // LANDSCAPE MODE
+        // LANDSCAPE MODE — sama seperti Libraries/Favorites: kiri sisa ruang, kanan invoice 50%
         <>
-          {/* Layout Kiri: Tombol Input */}
-          <View className="w-1/2 px-3 py-1 border-r border-gray-300 bg-gray-50">
+          <View className="flex-1 px-3 py-1 border-r border-gray-300 bg-gray-50">
             <View className="flex-row justify-end items-end w-full mb-4">
               <Text className="text-6xl text-blue-700 font-semibold font-aldrich py-2" numberOfLines={1} adjustsFontSizeToFit>
                 {inputValue?.toLocaleString("id-ID")}
@@ -117,7 +116,7 @@ export default function CustomsScreen() {
             <View className="flex-row flex-wrap flex-1 w-full justify-between items-stretch">
               {[
                 "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "00", "000", "C", "del", "+"
-              ].map((button, index) => (
+              ].map((button) => (
                 <TouchableOpacity
                   key={button}
                   onPress={() => button === "+" ? handleAddToCurrentBill() : handleButtonPress(button)}
@@ -137,10 +136,7 @@ export default function CustomsScreen() {
             <AddItemLockOverlay />
           </View>
 
-          {/* Layout Kanan: Daftar Tambahan dan Total */}
-          <View className="w-[450px] h-full">
-             <RegisterInvoice fullWidth />
-          </View>
+          <RegisterInvoice />
         </>
       )}
     </View>

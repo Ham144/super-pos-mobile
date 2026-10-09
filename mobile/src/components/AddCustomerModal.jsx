@@ -18,6 +18,10 @@ import { deleteCustomer, getCustomerList } from "../api";
 import { MousePointer2, Pencil, Trash2 } from "lucide-react-native";
 import { enumCustomerDialog } from "../dir/enumList";
 
+/**
+ * Selaras Customer.model: name (required), phone, alamat.
+ * Tidak ada email / jenisKelamin di schema.
+ */
 const CustomerFormModal = ({
   customerDialogPurpose,
   onClose,
@@ -25,17 +29,13 @@ const CustomerFormModal = ({
   callback,
 }) => {
   const [customerName, setCustomerName] = useState("");
-  const [customerEmail, setCustomerEmail] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [gender, setGender] = useState("");
   const [address, setAddress] = useState("");
-  const [currentTab, setCurrentTab] = useState("pick"); //create || pick
+  const [currentTab, setCurrentTab] = useState("pick"); // create || pick
 
   const {
-    customerEmail: customerEmailZustand,
     customerName: customerNameZustand,
     customerPhone: customerPhoneZustand,
-    customerJenisKel,
     customerAddress,
     setCustomerEmail: setCustomerEmailZustand,
     setCustomerName: setCustomerNameZustand,
@@ -46,7 +46,6 @@ const CustomerFormModal = ({
     setFutureVoucher,
   } = useCurrentBill();
 
-  //tanstack
   const queryClient = useQueryClient();
   const { data: customerOffline } = useQuery({
     queryFn: getCustomerList,
@@ -61,120 +60,95 @@ const CustomerFormModal = ({
     onError: (err) => console.log(err),
   });
 
+  const buildCustomerPayload = () => ({
+    name: String(customerName || "").trim(),
+    phone: String(customerPhone || "").trim() || null,
+    alamat: String(address || "").trim() || "",
+  });
+
+  const applyCustomerToBill = (payload) => {
+    setCustomerNameZustand(payload.name || "");
+    setCustomerPhoneZustand(payload.phone || "");
+    setCustomerAddress(payload.alamat || "");
+    // Field legacy di bill store — kosongkan (tidak ada di Customer.model)
+    setCustomerEmailZustand("");
+    setCustomerJenisKel("");
+  };
+
+  const upsertLocalCustomer = async (payload) => {
+    let list = [];
+    try {
+      const raw = await AsyncStorage.getItem("customer");
+      list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) list = [];
+    } catch {
+      list = [];
+    }
+
+    const phoneKey = payload.phone ? String(payload.phone) : "";
+    const idx = list.findIndex((c) => {
+      if (phoneKey && c?.phone && String(c.phone) === phoneKey) return true;
+      if (
+        !phoneKey &&
+        payload.name &&
+        String(c?.name || "").toLowerCase() === payload.name.toLowerCase() &&
+        !c?.phone
+      ) {
+        return true;
+      }
+      return false;
+    });
+
+    if (idx >= 0) {
+      list[idx] = {
+        ...list[idx],
+        name: payload.name,
+        phone: payload.phone,
+        alamat: payload.alamat,
+      };
+      delete list[idx].email;
+      delete list[idx].jenisKelamin;
+    } else {
+      list.push(payload);
+    }
+
+    await AsyncStorage.setItem("customer", JSON.stringify(list));
+    queryClient.invalidateQueries(["customer"]);
+  };
+
   const handleSubmit = async () => {
+    const payload = buildCustomerPayload();
+    if (!payload.name) {
+      Alert.alert("Nama wajib", "Nama pelanggan harus diisi");
+      return;
+    }
+
     if (customerDialogPurpose === enumCustomerDialog.VOUCHER) {
-      // Validate email
-      if (!customerEmail && !customerPhone) {
+      if (!payload.phone) {
         Alert.alert(
-          "Email/telp salah satu diperlukan",
-          "Email atau nomor telp wajib di isi"
+          "Nomor telepon diperlukan",
+          "Untuk voucher, nomor telepon pelanggan wajib diisi",
         );
         return;
       }
+    }
 
-      // Set customer data
-      setCustomerAddress(address);
-      setCustomerJenisKel(gender);
-      setCustomerEmailZustand(customerEmail);
-      setCustomerNameZustand(customerName);
-      setCustomerPhoneZustand(customerPhone);
-
-      // Close modal and continue flow
+    try {
+      applyCustomerToBill(payload);
+      await upsertLocalCustomer(payload);
+      setCustomerName("");
+      setCustomerPhone("");
+      setAddress("");
       onClose();
-
-      // Save to AsyncStorage
-      try {
-        if (!customerOffline?.length) {
-          const initialCustomer = {
-            email: customerEmail,
-            name: customerName,
-            phone: customerPhone,
-            jenisKelamin: gender,
-            alamat: address,
-          };
-          await AsyncStorage.setItem(
-            "customer",
-            JSON.stringify([initialCustomer])
-          );
-        } else {
-          const foundCustomer = customerOffline?.find(
-            (customer) => customer?.email == customerEmail
-          );
-          console.log("editing");
-          if (foundCustomer) {
-            foundCustomer.name = customerName;
-            foundCustomer.phone = customerPhone;
-            foundCustomer.jenisKelamin = gender;
-            foundCustomer.alamat = address;
-            await AsyncStorage.setItem(
-              "customer",
-              JSON.stringify(customerOffline)
-            );
-          } else {
-            console.log("new customer");
-            customerOffline.push({
-              email: customerEmail,
-              name: customerName,
-              phone: customerPhone,
-              jenisKelamin: gender,
-              alamat: address,
-            });
-
-            await AsyncStorage.setItem(
-              "customer",
-              JSON.stringify(customerOffline)
-            );
-          }
-        }
-
-        // Clear form
-        setCustomerEmail("");
-        setCustomerName("");
-        setCustomerPhone("");
-        setGender("");
-        setAddress("");
-
-        // Close modal and execute callback immediately
-        onClose();
-      } catch (error) {
-        console.error("Error saving customer:", error);
-        ToastAndroid?.show("Terjadi kesalahan", ToastAndroid.SHORT);
-      }
-    } else {
-      const customerOffline = JSON.parse(
-        await AsyncStorage.getItem("customer")
-      );
-      if (!customerOffline) {
-        const customerOffline = {
-          email: customerEmail,
-          name: customerName,
-          phone: customerPhone,
-          jenisKelamin: gender,
-          alamat: address,
-        };
-        await AsyncStorage.setItem(
-          "customer",
-          JSON.stringify([customerOffline])
-        );
-      } else {
-        customerOffline?.push({
-          email: customerEmail,
-          name: customerName,
-          phone: customerPhone,
-          jenisKelamin: gender,
-          alamat: address,
-        });
-        await AsyncStorage.setItem("customer", JSON.stringify(customerOffline));
-      }
-      onClose();
+    } catch (error) {
+      console.error("Error saving customer:", error);
+      ToastAndroid?.show("Terjadi kesalahan", ToastAndroid.SHORT);
     }
   };
 
   const handleEditCustomer = async (cust) => {
     setCustomerName(cust?.name || "");
-    setCustomerEmail(cust?.email || "");
     setCustomerPhone(cust?.phone || "");
-    setGender(cust?.jenisKelamin || "");
     setAddress(cust?.alamat || "");
     setCurrentTab("create");
   };
@@ -195,23 +169,19 @@ const CustomerFormModal = ({
 
   const handlePickCustomer = async (customer) => {
     try {
-      setCustomerNameZustand(customer?.name || "");
-      setCustomerEmailZustand(customer?.email || "");
-      setCustomerPhoneZustand(customer?.phone || "");
-      setCustomerJenisKel(customer?.jenisKelamin || "");
-      setCustomerAddress(customer?.alamat || "");
-      //lanjutkan flow
-      onClose();
+      applyCustomerToBill({
+        name: customer?.name || "",
+        phone: customer?.phone || null,
+        alamat: customer?.alamat || "",
+      });
     } catch (error) {
       console.log(error);
       if (Platform.OS === "android") {
         ToastAndroid.show("Terjadi kesalahan", ToastAndroid.SHORT);
       }
     } finally {
-      setCustomerEmail("");
       setCustomerName("");
       setCustomerPhone("");
-      setGender("");
       setAddress("");
       onClose();
     }
@@ -219,16 +189,12 @@ const CustomerFormModal = ({
 
   useEffect(() => {
     if (customerDialogPurpose === enumCustomerDialog.VOUCHER) {
-      setCustomerEmail(customerEmailZustand || "");
       setCustomerName(customerNameZustand || "");
       setCustomerPhone(customerPhoneZustand || "");
-      setGender(customerJenisKel || "");
       setAddress(customerAddress || "");
     } else {
-      setCustomerEmail("");
       setCustomerName("");
       setCustomerPhone("");
-      setGender("");
       setAddress("");
     }
   }, [customerDialogPurpose]);
@@ -241,12 +207,10 @@ const CustomerFormModal = ({
     }
   }, [customerDialogPurpose, callback]);
 
-  // Determine modal visibility safely
   const isModalVisible =
     typeof customerDialogPurpose === "string" &&
     customerDialogPurpose !== enumCustomerDialog?.HIDE;
 
-  // Add validation to the close button handler
   const handleClose = () => {
     if (
       customerDialogPurpose === enumCustomerDialog.VOUCHER &&
@@ -257,10 +221,7 @@ const CustomerFormModal = ({
           "Konfirmasi",
           "Menutup form ini akan menghapus voucher yang akan diberikan. Lanjutkan?",
           [
-            {
-              text: "Batal",
-              style: "cancel",
-            },
+            { text: "Batal", style: "cancel" },
             {
               text: "Ya, Hapus Voucher",
               onPress: () => {
@@ -268,7 +229,7 @@ const CustomerFormModal = ({
                 onClose();
               },
             },
-          ]
+          ],
         );
       } else {
         setFutureVoucher([]);
@@ -286,11 +247,8 @@ const CustomerFormModal = ({
       transparent={true}
       onRequestClose={handleClose}
     >
-      {/* Dark background overlay */}
       <View style={styles.modalOverlay}>
-        {/* Modal content */}
         <View style={styles.modalContent}>
-          {/* Header */}
           <View style={styles.header}>
             <Text style={styles.headerTitle}>{"CUSTOMER"}</Text>
             <TouchableOpacity style={styles.closeButton} onPress={handleClose}>
@@ -308,7 +266,6 @@ const CustomerFormModal = ({
             {title ? title : "Tambahkan Pelanggan Baru"}
           </Text>
 
-          {/* Tab Buttons */}
           <View style={styles.tabBar}>
             <TouchableOpacity
               style={[
@@ -344,78 +301,43 @@ const CustomerFormModal = ({
             </TouchableOpacity>
           </View>
 
-          {/* Search Input (when in pick mode) */}
           {currentTab === "pick" && (
             <View style={styles.searchContainer}>
               <TextInput
-                placeholder="Cari Pelanggan..."
+                placeholder="Cari nama / telepon..."
                 style={styles.searchInput}
               />
             </View>
           )}
 
-          {/* Tab Content */}
           {currentTab === "create" ? (
-            // Form to add customer
             <ScrollView style={styles.scrollView}>
               <View style={styles.formContainer}>
-                <Text style={styles.inputLabel}>
-                  Customer Email (Required):
-                </Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={customerEmail}
-                  onChangeText={setCustomerEmail}
-                  keyboardType="email-address"
-                  required
-                />
-
-                <Text style={styles.inputLabel}>Customer Name (Optional):</Text>
+                <Text style={styles.inputLabel}>Nama (wajib):</Text>
                 <TextInput
                   style={styles.textInput}
                   value={customerName}
                   onChangeText={setCustomerName}
+                  placeholder="Nama pelanggan"
                 />
 
-                <Text style={styles.inputLabel}>
-                  Customer Phone (Optional):
-                </Text>
+                <Text style={styles.inputLabel}>Telepon (opsional):</Text>
                 <TextInput
                   style={styles.textInput}
                   value={customerPhone}
                   onChangeText={setCustomerPhone}
                   keyboardType="phone-pad"
+                  placeholder="08…"
                 />
 
-                <Text style={styles.inputLabel}>Jenis Kelamin (Optional):</Text>
-                <View style={styles.genderButtons}>
-                  <TouchableOpacity
-                    style={[
-                      styles.genderButton,
-                      gender === "laki-laki" && styles.genderButtonActive,
-                    ]}
-                    onPress={() => setGender("laki-laki")}
-                  >
-                    <Text style={styles.genderButtonText}>Laki-laki</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.genderButton,
-                      gender === "perempuan" && styles.genderButtonActive,
-                    ]}
-                    onPress={() => setGender("perempuan")}
-                  >
-                    <Text style={styles.genderButtonText}>Perempuan</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <Text style={styles.inputLabel}>Alamat: (Optional)</Text>
+                <Text style={styles.inputLabel}>Alamat (opsional):</Text>
                 <TextInput
                   style={styles.textInput}
                   value={address}
                   onChangeText={setAddress}
                   multiline={true}
                   numberOfLines={3}
+                  placeholder="Alamat"
                 />
 
                 <View style={styles.buttonContainer}>
@@ -445,28 +367,20 @@ const CustomerFormModal = ({
               </View>
             </ScrollView>
           ) : (
-            // Display customer list when "Pilih Pelanggan" tab is active
             <View style={styles.customerListContainer}>
               {customerOffline && customerOffline.length > 0 ? (
                 <ScrollView style={styles.scrollView}>
-                  {/* Header */}
                   <View style={styles.tableHeader}>
-                    {[
-                      "Name",
-                      "Email",
-                      "Phone",
-                      "Action",
-                    ].map((header) => (
+                    {["Nama", "Telepon", "Alamat", "Aksi"].map((header) => (
                       <Text key={header} style={styles.headerText}>
                         {header}
                       </Text>
                     ))}
                   </View>
 
-                  {/* Customer Data Rows */}
                   {customerOffline.map((customer, i) => (
                     <View
-                      key={i}
+                      key={customer?._id || i}
                       style={[
                         styles.tableRow,
                         i % 2 === 0 ? styles.evenRow : styles.oddRow,
@@ -476,16 +390,10 @@ const CustomerFormModal = ({
                         {customer?.name || ""}
                       </Text>
                       <Text style={styles.cellText}>
-                        {customer?.email || ""}
+                        {customer?.phone || "-"}
                       </Text>
-                      <Text style={styles.cellText}>
-                        {customer?.phone || ""}
-                      </Text>
-                      <Text style={styles.cellText}>
-                        {customer?.alamat || ""}
-                      </Text>
-                      <Text style={styles.cellText}>
-                        {customer?.jenisKelamin || ""}
+                      <Text style={styles.cellText} numberOfLines={2}>
+                        {customer?.alamat || "-"}
                       </Text>
 
                       <View style={styles.actionButtons}>
@@ -500,18 +408,15 @@ const CustomerFormModal = ({
                           onPress={() => {
                             Alert.alert(
                               "Confirm Delete",
-                              "Konfirmasi Menghapus customer ini (akan terhapus di DB saat sync)?",
+                              "Konfirmasi menghapus customer ini (akan terhapus di DB saat sync)?",
                               [
-                                {
-                                  text: "Cancel",
-                                  style: "cancel",
-                                },
+                                { text: "Cancel", style: "cancel" },
                                 {
                                   text: "OK",
                                   onPress: () => handleDeleteCustomer(customer),
                                 },
                               ],
-                              { cancelable: false }
+                              { cancelable: false },
                             );
                           }}
                         >
@@ -550,214 +455,174 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0, 0, 0, 0.5)",
   },
   modalContent: {
-    backgroundColor: "white",
     width: "90%",
-    maxWidth: 1000,
-    height: "85%",
-    borderRadius: 10,
-    padding: 20,
-    elevation: 5,
+    maxHeight: "85%",
+    backgroundColor: "white",
+    borderRadius: 12,
+    overflow: "hidden",
   },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 15,
+    backgroundColor: "#2A4B8D",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
   headerTitle: {
-    fontSize: 20,
+    color: "white",
+    fontSize: 18,
     fontWeight: "bold",
-    color: "#333",
+    fontFamily: "gilroyBold",
   },
   closeButton: {
-    backgroundColor: "#6D6D6D",
-    paddingVertical: 8,
-    paddingHorizontal: 15,
-    borderRadius: 5,
+    padding: 4,
   },
   closeButtonText: {
     color: "white",
-    fontWeight: "bold",
+    fontFamily: "gilroyRegular",
+  },
+  rejectButtonText: {
+    color: "#FCA5A5",
+    fontFamily: "gilroyRegular",
   },
   tabBar: {
     flexDirection: "row",
     borderBottomWidth: 1,
-    borderBottomColor: "#ccc",
-    marginBottom: 15,
+    borderBottomColor: "#E5E7EB",
   },
   tabBarItem: {
     flex: 1,
     paddingVertical: 12,
     alignItems: "center",
-    backgroundColor: "#F2F2F2",
   },
   activeTabItem: {
-    backgroundColor: "#A7C7E7",
+    borderBottomWidth: 2,
+    borderBottomColor: "#2A4B8D",
   },
   tabText: {
-    color: "#6D6D6D",
-    fontWeight: "500",
+    color: "#6B7280",
+    fontFamily: "gilroyRegular",
   },
   activeTabText: {
     color: "#2A4B8D",
     fontWeight: "bold",
+    fontFamily: "gilroyBold",
   },
   searchContainer: {
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    marginBottom: 10,
+    padding: 12,
   },
   searchInput: {
-    backgroundColor: "#F5F5F5",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 8,
-    fontSize: 14,
-    borderWidth: 1,
-    borderColor: "#ddd",
+    fontFamily: "gilroyRegular",
   },
   scrollView: {
-    flex: 1,
+    maxHeight: 420,
   },
   formContainer: {
     padding: 16,
   },
-  formTitle: {
-    fontSize: 18,
-    fontWeight: "600",
-    marginBottom: 20,
-    textAlign: "center",
-  },
   inputLabel: {
-    marginBottom: 5,
-    fontSize: 14,
-    color: "#333",
+    marginBottom: 6,
+    color: "#374151",
+    fontFamily: "gilroyRegular",
   },
   textInput: {
     borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 5,
-    padding: 10,
-    marginBottom: 15,
-    backgroundColor: "#f9f9f9",
-  },
-  genderButtons: {
-    flexDirection: "row",
-    marginBottom: 15,
-  },
-  genderButton: {
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 5,
-    padding: 10,
-    marginRight: 10,
-    backgroundColor: "#f9f9f9",
-  },
-  genderButtonActive: {
-    backgroundColor: "#A7C7E7",
-    borderColor: "#2A4B8D",
-  },
-  genderButtonText: {
-    color: "#333",
+    borderColor: "#E5E7EB",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+    fontFamily: "gilroyRegular",
   },
   buttonContainer: {
     flexDirection: "row",
-    justifyContent: "center",
-    marginTop: 20,
-    gap: 10,
-    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 8,
+    marginTop: 8,
   },
   cancelButton: {
-    backgroundColor: "#6D6D6D",
+    backgroundColor: "#E5E7EB",
+    paddingHorizontal: 16,
     paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 5,
-    alignItems: "center",
-    justifyContent: "center",
-    marginVertical: 10,
+    borderRadius: 8,
+    margin: 12,
   },
   cancelButtonText: {
-    color: "white",
-    fontWeight: "bold",
+    color: "#374151",
+    fontFamily: "gilroyRegular",
   },
   rejectButton: {
-    backgroundColor: "#e74c3c",
+    backgroundColor: "#FEE2E2",
+    paddingHorizontal: 16,
     paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 5,
-    alignItems: "center",
-    justifyContent: "center",
-    height: 40,
-  },
-  rejectButtonText: {
-    color: "white",
+    borderRadius: 8,
   },
   submitButton: {
-    backgroundColor: "#1E3A8A",
+    backgroundColor: "#2A4B8D",
+    paddingHorizontal: 16,
     paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 5,
-    alignItems: "center",
-    justifyContent: "center",
-    marginVertical: 10,
-    height: 40,
+    borderRadius: 8,
   },
   submitButtonText: {
     color: "white",
-    fontWeight: "bold",
+    fontFamily: "gilroyBold",
   },
   customerListContainer: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "space-between",
+    flexGrow: 1,
   },
   tableHeader: {
     flexDirection: "row",
-    backgroundColor: "#F0F0F0",
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 5,
-    marginBottom: 10,
+    backgroundColor: "#F3F4F6",
+    paddingVertical: 10,
+    paddingHorizontal: 8,
   },
   headerText: {
     flex: 1,
     fontWeight: "bold",
     textAlign: "center",
-    color: "#333",
+    fontFamily: "gilroyBold",
+    fontSize: 12,
   },
   tableRow: {
     flexDirection: "row",
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 5,
-    marginBottom: 5,
     alignItems: "center",
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F3F4F6",
   },
   evenRow: {
-    backgroundColor: "#F9F9F9",
+    backgroundColor: "#FFFFFF",
   },
   oddRow: {
-    backgroundColor: "#F0F0F0",
+    backgroundColor: "#F9FAFB",
   },
   cellText: {
     flex: 1,
     textAlign: "center",
+    fontFamily: "gilroyRegular",
+    fontSize: 12,
   },
   actionButtons: {
     flex: 1,
     flexDirection: "row",
     justifyContent: "center",
-    gap: 10,
+    gap: 8,
   },
   actionButton: {
-    padding: 5,
+    padding: 4,
   },
   emptyText: {
     textAlign: "center",
-    color: "#6D6D6D",
-    padding: 20,
-    flex: 1,
+    color: "#6B7280",
+    paddingVertical: 24,
+    fontFamily: "gilroyRegular",
   },
 });
 

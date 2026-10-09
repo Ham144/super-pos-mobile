@@ -4,6 +4,7 @@ import {
   bayarStateless,
   cetakBillStateless,
   editLinesStateless,
+  getDiscountStatusStateless,
   getPendingDiscountsStateless,
   voidStateless,
 } from "../controllers/statelessBill.controller.js";
@@ -15,6 +16,7 @@ import {
 const router = Router();
 
 router.get("/pending-discounts", getPendingDiscountsStateless);
+router.get("/discount-status", getDiscountStatusStateless);
 router.post("/cetak-bill", cetakBillStateless);
 router.post("/approve-discount", approveDiscountStateless);
 router.post("/edit-lines", editLinesStateless);

@@ -74,13 +74,27 @@ const PengaturanOutlet = () => {
 
       const prevId = getOutletId(prev);
       const nextId = getOutletId(next);
-      const changed = Boolean(prevId && nextId && prevId !== nextId);
+      const outletChanged = Boolean(prevId && nextId && prevId !== nextId);
+      const prevMode = prev?.mode || null;
+      const nextMode = next?.mode || null;
+      const modeChanged = Boolean(prevMode && nextMode && prevMode !== nextMode);
+      // Stateless → offline: dump lokal harus dibuang + sync ulang
+      const needsOfflineDump =
+        (outletChanged || modeChanged) && nextMode === "offline";
 
-      if (changed) {
+      if (outletChanged || needsOfflineDump) {
         await resetOutletScopedLocalData();
       }
 
       await setOutlet(next);
+
+      if (needsOfflineDump && isOnline) {
+        try {
+          await handleSinkronisasi();
+        } catch (e) {
+          console.warn("Auto sync setelah ganti mode/outlet gagal:", e);
+        }
+      }
     };
 
     syncOutletFromServer();

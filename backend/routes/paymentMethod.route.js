@@ -7,6 +7,7 @@ import {
   getMidtransTransactionStatus,
   isMidtransPaymentSuccessful,
   isMidtransProductionSync,
+  loadMidtransKeysForOutlet,
   verifyMidtransNotificationSignature,
 } from "../utils/midtrans.js";
 import { findOrCreateCustomer } from "../utils/findOrCreateCustomer.js";
@@ -28,6 +29,8 @@ export const midtransWebhookRouter = Router();
 
 const MIDTRANS_PENDING = "pending";
 const MIDTRANS_CREATING = "creating";
+/** Lock CREATING yang lebih lama dari ini dianggap macet (crash/timeout) — boleh retry. */
+const MIDTRANS_CREATING_STALE_MS = 90_000;
 const MIDTRANS_PAID = "paid";
 const MIDTRANS_SYSTEM_KEY = "midtrans_default";
 const MIDTRANS_SYSTEM_METHOD = "Midtrans";
@@ -152,9 +155,91 @@ const getGatewayStatus = (notification) => {
   return "failed";
 };
 
-const buildOrderId = (invoice, attempt) => {
-  const invoiceId = String(invoice._id).replace(/[^a-zA-Z0-9]/g, "").slice(-24);
-  return `POS-${invoiceId}-${attempt}-${Date.now().toString(36)}`;
+/** Hanya mode exact "stateless" yang butuh SO. null/offline/lain → path tanpa NAV. */
+const isStatelessOutletMode = (mode) =>
+  String(mode || "")
+    .trim()
+    .toLowerCase() === "stateless";
+
+const isOfflineOutletMode = (mode) =>
+  String(mode || "")
+    .trim()
+    .toLowerCase() === "offline";
+
+/**
+ * Mode untuk gate Midtrans order_id / SO:
+ * 1) hint mobile "offline" selalu menang (UI kasir)
+ * 2) mode outlet dari body.outletId (fresh DB)
+ * 3) mode outlet hasil getInvoice
+ * Hanya "stateless" yang mewajibkan navSalesOrderNo.
+ */
+const resolveMidtransOutletMode = async ({
+  outlet,
+  outletIdHint,
+  outletModeHint,
+}) => {
+  const hint = String(outletModeHint || "")
+    .trim()
+    .toLowerCase();
+  if (hint === "offline") return "offline";
+
+  let mode = outlet?.mode || null;
+  const oid = outletIdHint || outlet?._id || null;
+  if (oid) {
+    const fresh = await Outlet.findById(oid).select("mode").lean();
+    if (fresh?.mode) mode = fresh.mode;
+  }
+
+  if (isOfflineOutletMode(mode)) return "offline";
+  if (isStatelessOutletMode(mode)) return "stateless";
+  // Mode kosong/aneh → treat as offline (jangan blokir Midtrans dengan gate SO)
+  return mode || "offline";
+};
+
+/**
+ * Midtrans order_id:
+ * - stateless: No. Sales Order (navSalesOrderNo) setelah ship
+ * - offline (atau mode tidak dikenal): kodeInvoice / _id (tidak ada SOAP / SO)
+ * Midtrans hanya izinkan alphanumeric + - _ ~ . (max 50) — slash diganti '-'.
+ * attempt > 1 ditambahkan supaya unik jika regenerate (order_id Midtrans one-time).
+ */
+const buildOrderId = (invoice, attempt, outletMode) => {
+  const so = String(invoice.navSalesOrderNo || "").trim();
+
+  let raw;
+  if (isStatelessOutletMode(outletMode)) {
+    if (!so || !/^SO\//i.test(so)) {
+      const err = new Error(
+        "navSalesOrderNo kosong / tidak valid — cetak bill (ship) dulu sebelum Midtrans.",
+      );
+      err.status = 400;
+      err.code = "NAV_SO_MISSING";
+      throw err;
+    }
+    raw = so;
+  } else {
+    // Offline / mode kosong: tidak punya SO NAV
+    raw = String(invoice.kodeInvoice || invoice._id || "").trim();
+    if (!raw) {
+      const err = new Error(
+        "kodeInvoice kosong — tidak bisa membuat order Midtrans (mode offline).",
+      );
+      err.status = 400;
+      err.code = "ORDER_ID_MISSING";
+      throw err;
+    }
+  }
+
+  // mis. SO/RTL-26/09/00020 → SO-RTL-26-09-00020
+  let base = raw.replace(/\//g, "-").replace(/[^a-zA-Z0-9\-_.~]/g, "");
+  const n = Number(attempt) || 1;
+  if (n > 1) {
+    const suffix = `-${n}`;
+    base = `${base.slice(0, Math.max(1, 50 - suffix.length))}${suffix}`;
+  } else if (base.length > 50) {
+    base = base.slice(0, 50);
+  }
+  return base;
 };
 
 /** Samakan dengan mobile billBelongsToOutlet — jangan andalkan findOne(kasirList). */
@@ -204,7 +289,7 @@ const getInvoiceForCurrentOutlet = async (req, { invoiceId, kodeInvoice }) => {
 
   if (!invoice) return { error: "Bill tidak terdaftar", status: 404, outlet };
   if (!billBelongsToOutlet(invoice, outlet)) {
-    return { error: "Bill bukan milik outlet Anda", status: 403, outlet };
+    return { error: "Terjadi perubahan outlet pada akun anda, silahkan kembalikan terlebih dahulu untuk melanjutkan transaksi", status: 403, outlet };
   }
 
   return { invoice, outlet };
@@ -284,7 +369,7 @@ const upsertInvoiceFromBillSnapshot = async (bill, outlet) => {
   });
 };
 
-const validateInvoiceForMidtrans = async (invoice) => {
+const validateInvoiceForMidtrans = async (invoice, outletMode) => {
   await ensureSystemMidtransPaymentMethod();
 
   if (invoice.done) return "Bill telah selesai";
@@ -293,6 +378,15 @@ const validateInvoiceForMidtrans = async (invoice) => {
   }
   if (!invoice.isPrintedCustomerBilling) {
     return "Bill customer harus dicetak terlebih dahulu sebelum pembayaran gateway";
+  }
+  // Stateless saja: Snap order_id = SO setelah ship. Offline tidak punya / tidak butuh SO.
+  if (isStatelessOutletMode(outletMode)) {
+    const so = String(invoice.navSalesOrderNo || "").trim();
+    if (!so || !/^SO\//i.test(so)) {
+      return "Mode stateless: cetak bill (ship) dulu agar dapat No. SO, baru bayar Midtrans";
+    }
+  } else if (!String(invoice.kodeInvoice || invoice._id || "").trim()) {
+    return "kodeInvoice kosong — tidak bisa membuat order Midtrans";
   }
   if (!invoice.currentBill?.length) return "Bill tidak memiliki barang di dalamnya";
   if (!Number.isInteger(Number(invoice.total)) || Number(invoice.total) <= 0) {
@@ -356,15 +450,22 @@ const applyMidtransStatus = async (notification) => {
     { new: true },
   ).populate("customer");
 
-  // Stateless: lunas di Midtrans → SalesOrderAutoPostingShip (jika belum) + WsPostInvoiceSO
+  // Stateless saja: lunas Midtrans → ship + WsPostInvoiceSO. Offline tanpa NAV.
   let navPost = null;
   if (gatewayStatus === MIDTRANS_PAID && updated) {
-    navPost = await postNavInvoiceAfterGatewayPaid({
-      invoice: updated.toObject(),
-      service: buildDefaultStatelessBillService(),
-    });
-    if (navPost.posted) {
-      updated = (await Invoice.findById(invoice._id).populate("customer")) || updated;
+    const outletId = updated.outlet?._id || updated.outlet;
+    const outletDoc = outletId
+      ? await Outlet.findById(outletId).select("mode").lean()
+      : null;
+    if (isStatelessOutletMode(outletDoc?.mode)) {
+      navPost = await postNavInvoiceAfterGatewayPaid({
+        invoice: updated.toObject(),
+        service: buildDefaultStatelessBillService(),
+      });
+      if (navPost.posted) {
+        updated =
+          (await Invoice.findById(invoice._id).populate("customer")) || updated;
+      }
     }
   }
 
@@ -397,7 +498,13 @@ const sendPaymentStatus = (res, invoice) => {
 };
 
 const createMidtransTransaction = async (req, res) => {
-  const { invoiceId, kodeInvoice, bill } = req.body;
+  const {
+    invoiceId,
+    kodeInvoice,
+    bill,
+    outletMode: outletModeHint,
+    outletId: outletIdHint,
+  } = req.body;
   let orderId;
   let externalRequestStarted = false;
 
@@ -419,9 +526,20 @@ const createMidtransTransaction = async (req, res) => {
 
     if (result.error) return res.status(result.status).json({ message: result.error });
 
-    const { invoice } = result;
-    const validationError = await validateInvoiceForMidtrans(invoice);
-    if (validationError) return res.status(400).json({ message: validationError });
+    const { invoice, outlet } = result;
+    const outletMode = await resolveMidtransOutletMode({
+      outlet,
+      outletIdHint: outletIdHint || outlet?._id,
+      outletModeHint,
+    });
+    const validationError = await validateInvoiceForMidtrans(invoice, outletMode);
+    if (validationError) {
+      return res.status(400).json({
+        message: validationError,
+        code: isStatelessOutletMode(outletMode) ? "NAV_SO_MISSING" : undefined,
+        outletMode,
+      });
+    }
 
     const gateway = invoice.paymentGateway || {};
     if (gateway.status === MIDTRANS_PAID) {
@@ -439,13 +557,48 @@ const createMidtransTransaction = async (req, res) => {
       });
     }
     if (gateway.status === MIDTRANS_CREATING) {
-      return res.status(409).json({ message: "Pembuatan transaksi pembayaran masih diproses" });
+      const creatingAtMs = gateway.creatingAt
+        ? new Date(gateway.creatingAt).getTime()
+        : 0;
+      const ageMs = creatingAtMs ? Date.now() - creatingAtMs : Infinity;
+      // Lock baru (< 90s): minta tunggu. Lock macet (crash/timeout lama / tanpa creatingAt): buka.
+      if (ageMs < MIDTRANS_CREATING_STALE_MS) {
+        return res.status(409).json({
+          message:
+            "Pembuatan transaksi pembayaran masih diproses — tunggu sebentar lalu coba lagi",
+          code: "MIDTRANS_CREATING",
+          retryAfterMs: Math.max(0, MIDTRANS_CREATING_STALE_MS - ageMs),
+        });
+      }
+      await Invoice.updateOne(
+        { _id: invoice._id, "paymentGateway.status": MIDTRANS_CREATING },
+        { $set: { "paymentGateway.status": "failed" } },
+      );
+      gateway.status = "failed";
+    }
+
+    // Cek key Midtrans SEBELUM lock CREATING — key kosong jangan macetin bill
+    const midtransOutletId =
+      invoice.outlet || result.outlet?._id || result.outlet;
+    try {
+      await loadMidtransKeysForOutlet(midtransOutletId);
+    } catch (keyErr) {
+      return res.status(keyErr.statusCode || 400).json({
+        message:
+          keyErr.message ||
+          "Midtrans belum dikonfigurasi untuk outlet ini. Isi Client/Server Key di Outlet.",
+        code: keyErr.code || "MIDTRANS_KEY_MISSING",
+      });
     }
 
     const attempt = Number(gateway.attempt || 0) + 1;
-    orderId = buildOrderId(invoice, attempt);
+    orderId = buildOrderId(invoice, attempt, outletMode);
     const lock = await Invoice.findOneAndUpdate(
-      { _id: invoice._id, done: { $ne: true }, "paymentGateway.status": { $ne: MIDTRANS_CREATING } },
+      {
+        _id: invoice._id,
+        done: { $ne: true },
+        "paymentGateway.status": { $nin: [MIDTRANS_CREATING, MIDTRANS_PAID] },
+      },
       {
         $set: {
           paymentGateway: {
@@ -460,19 +613,25 @@ const createMidtransTransaction = async (req, res) => {
       },
       { new: true },
     );
-    if (!lock) return res.status(409).json({ message: "Bill tidak dapat diproses untuk pembayaran" });
+    if (!lock) {
+      return res.status(409).json({
+        message: "Bill tidak dapat diproses untuk pembayaran — coba lagi sebentar",
+      });
+    }
 
-    externalRequestStarted = true;
     const customerLabel =
       typeof invoice.customer === "string"
         ? invoice.customer
         : invoice.customer?.name || "";
+    // Baru anggap "sudah ke Midtrans" saat Snap create dipanggil (bukan saat lock lokal)
+    externalRequestStarted = true;
     const transaction = await createPaymentTransaction({
       orderId,
       grossAmount: Number(invoice.total),
       customerDetails: customerLabel
         ? { first_name: String(customerLabel).slice(0, 50) }
         : undefined,
+      outletId: midtransOutletId,
     });
 
     await Invoice.findOneAndUpdate(
@@ -497,17 +656,29 @@ const createMidtransTransaction = async (req, res) => {
     );
     // Once a request reached Midtrans, an uncertain network/storage failure must
     // remain locked. Retrying with a new order could charge the customer twice.
-    // A 4xx from Midtrans is a definite rejection (no transaction created), so it's safe to unlock.
-    const httpStatus = Number(error?.httpStatusCode);
+    // 4xx Midtrans / key belum diisi / env mismatch = pasti tidak ada charge → unlock.
+    const httpStatus = Number(error?.httpStatusCode || error?.statusCode || error?.status);
     const rejectedByMidtrans = httpStatus >= 400 && httpStatus < 500;
-    if ((!externalRequestStarted || rejectedByMidtrans) && (invoiceId || kodeInvoice)) {
+    const configRejected = [
+      "MIDTRANS_KEY_MISSING",
+      "MIDTRANS_KEY_ENV_MISMATCH",
+      "MIDTRANS_OUTLET_REQUIRED",
+      "MIDTRANS_OUTLET_MISSING",
+    ].includes(error?.code);
+    if (
+      (!externalRequestStarted || rejectedByMidtrans || configRejected) &&
+      (invoiceId || kodeInvoice)
+    ) {
       await Invoice.findOneAndUpdate(
-        invoiceId ? { _id: invoiceId, "paymentGateway.status": MIDTRANS_CREATING } : { kodeInvoice, "paymentGateway.status": MIDTRANS_CREATING },
+        invoiceId
+          ? { _id: invoiceId, "paymentGateway.status": MIDTRANS_CREATING }
+          : { kodeInvoice, "paymentGateway.status": MIDTRANS_CREATING },
         { $set: { "paymentGateway.status": "failed" } },
       );
     }
-    return res.status(error.status || 500).json({
+    return res.status(error.status || error.statusCode || 500).json({
       message: error?.message || "Gagal generate token payment gateway",
+      code: error?.code,
     });
   }
 };
@@ -534,7 +705,10 @@ router.get("/midtrans/status/:invoiceId", async (req, res) => {
       gateway.status === MIDTRANS_PENDING
     ) {
       try {
-        const status = await getMidtransTransactionStatus(gateway.orderId);
+        const status = await getMidtransTransactionStatus(
+          gateway.orderId,
+          invoice.outlet || result.outlet?._id || result.outlet,
+        );
         invoice = (await applyMidtransStatus(status)).invoice || invoice;
       } catch (midtransError) {
         // Snap token sudah dibuat, tapi Core API /v2/{order_id}/status sering 404

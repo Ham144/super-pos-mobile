@@ -1,5 +1,5 @@
 import { SquareChevronRight, Search } from "lucide-react-native";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -8,11 +8,26 @@ import {
   TextInput,
   ActivityIndicator,
   RefreshControl,
+  ToastAndroid,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DrawerActions } from "@react-navigation/native";
+import { getAllInventoriesOnlineInitial } from "../api";
+import { useOutlet } from "../store";
+import { MODE_OUTLET } from "../constant";
+import {
+  filterVisibleInventories,
+  loadRemovedInventorySkus,
+} from "../utils/inventoryFilters";
+
+const PAGE_LIMIT = 50;
+/** Batas aman fetch penuh untuk layar stok (overview). */
+const MAX_PAGES = 40;
 
 const InventoriScreen = ({ navigation }) => {
+  const { outlet } = useOutlet();
+  const isStateless = outlet?.mode === MODE_OUTLET.stateless;
+
   const [inventories, setInventories] = useState([]);
   const [filteredInventories, setFilteredInventories] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -20,34 +35,92 @@ const InventoriScreen = ({ navigation }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [stockFilter, setStockFilter] = useState("all"); // all, low, out
 
-  useEffect(() => {
-    loadInventories();
-  }, []);
+  const normalize = (list = []) =>
+    Array.from(
+      new Map(
+        (list || [])
+          .filter((item) => item?.isDisabled !== true)
+          .map((item) => [item.sku || item._id, item]),
+      ).values(),
+    );
 
-  const loadInventories = async () => {
+  const loadFromAsyncStorage = async () => {
+    const inventoriesData = await AsyncStorage.getItem("inventories");
+    if (!inventoriesData) return [];
+    const parsed = JSON.parse(inventoriesData);
+    const removedSkus = await loadRemovedInventorySkus(AsyncStorage);
+    return normalize(
+      filterVisibleInventories(Array.isArray(parsed) ? parsed : [], removedSkus),
+    );
+  };
+
+  /** Stateless: stok live dari API (halaman demi halaman). Offline: dump AsyncStorage. */
+  const loadInventories = useCallback(async () => {
+    // Tunggu mode outlet ketahuan — jangan fallback AsyncStorage (bisa 1 item stale)
+    if (!outlet?.mode) return;
+
     try {
       setIsLoading(true);
-      const inventoriesData = await AsyncStorage.getItem("inventories");
-      if (inventoriesData) {
-        const parsedInventories = JSON.parse(inventoriesData);
-        // Sort by description (product name) by default
-        const sortedInventories = parsedInventories.sort((a, b) =>
-          a.description.localeCompare(b.description),
+
+      if (isStateless) {
+        let page = 1;
+        let all = [];
+        let hasMore = true;
+        while (hasMore && page <= MAX_PAGES) {
+          const response = await getAllInventoriesOnlineInitial(
+            page,
+            PAGE_LIMIT,
+            "",
+          );
+          const pageData = normalize(response?.data || []);
+          all = normalize([...all, ...pageData]);
+          // BE hasMore = sisa halaman Mongo (sebelum filter qty NAV 0).
+          // Jangan berhenti hanya karena halaman ini kosong setelah filter stok —
+          // halaman berikutnya bisa masih punya qty > 0.
+          const totalItems = Number(response?.totalItems || 0);
+          hasMore =
+            typeof response?.hasMore === "boolean"
+              ? response.hasMore
+              : page * PAGE_LIMIT < totalItems;
+          page += 1;
+        }
+        const sorted = all.sort((a, b) =>
+          String(a.description || "").localeCompare(String(b.description || "")),
         );
-        setInventories(sortedInventories);
-        setFilteredInventories(sortedInventories);
+        setInventories(sorted);
+        setFilteredInventories(sorted);
+        return;
       }
+
+      const sorted = (await loadFromAsyncStorage()).sort((a, b) =>
+        String(a.description || "").localeCompare(String(b.description || "")),
+      );
+      setInventories(sorted);
+      setFilteredInventories(sorted);
     } catch (error) {
       console.error("Error loading inventories:", error);
+      ToastAndroid.show(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Gagal memuat inventori",
+        ToastAndroid.LONG,
+      );
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [isStateless, outlet?.mode]);
+
+  useEffect(() => {
+    loadInventories();
+  }, [loadInventories, outlet?._id, outlet?.mode]);
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadInventories();
-    setRefreshing(false);
+    try {
+      await loadInventories();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   useEffect(() => {
@@ -57,18 +130,17 @@ const InventoriScreen = ({ navigation }) => {
   const filterInventories = () => {
     let filtered = [...inventories];
 
-    // Apply search filter
     if (searchQuery) {
       const query = searchQuery.toLowerCase();
       filtered = filtered.filter(
         (item) =>
-          item.description.toLowerCase().includes(query) ||
-          item.sku.toLowerCase().includes(query) ||
-          (item.barcodeItem && item.barcodeItem.toLowerCase().includes(query)),
+          item.description?.toLowerCase().includes(query) ||
+          item.sku?.toLowerCase().includes(query) ||
+          (item.barcodeItem &&
+            item.barcodeItem.toLowerCase().includes(query)),
       );
     }
 
-    // Apply stock filter
     if (stockFilter === "low") {
       filtered = filtered.filter(
         (item) => item.quantity > 0 && item.quantity <= 5,
@@ -81,13 +153,13 @@ const InventoriScreen = ({ navigation }) => {
   };
 
   const renderInventoryItem = ({ item }) => {
-    // Calculate price display from RpHargaDasar
     const price =
       item.RpHargaDasar && item.RpHargaDasar.$numberDecimal
         ? Number(item.RpHargaDasar.$numberDecimal).toLocaleString("id-ID")
-        : "0";
+        : item.RpHargaDasar
+          ? Number(item.RpHargaDasar).toLocaleString("id-ID")
+          : "0";
 
-    // Determine stock status for styling
     const stockStatus =
       item.quantity === 0 ? "out" : item.quantity <= 5 ? "low" : "normal";
 
@@ -147,7 +219,7 @@ const InventoriScreen = ({ navigation }) => {
             className="text-gray-500 text-xs"
             style={{ fontFamily: "gilroyRegular" }}
           >
-            Terjual: {item.terjual || 0}
+            {isStateless ? "Qty NAV" : `Terjual: ${item.terjual || 0}`}
           </Text>
         </View>
       </View>
@@ -156,8 +228,15 @@ const InventoriScreen = ({ navigation }) => {
 
   return (
     <View className="flex-1 bg-gray-50">
-      {/* Search and filter header */}
       <View className="bg-white px-4 pt-4 pb-2 shadow-sm">
+        {isStateless ? (
+          <Text
+            className="text-xs text-purple-700 mb-2"
+            style={{ fontFamily: "gilroyRegular" }}
+          >
+            Mode stateless — stok live dari server/NAV (bukan dump offline)
+          </Text>
+        ) : null}
         <View className="flex-row items-center bg-gray-100 rounded-lg px-3 py-2 mb-3">
           <Search size={18} color="#6B7280" />
           <TextInput
@@ -208,7 +287,6 @@ const InventoriScreen = ({ navigation }) => {
         </View>
       </View>
 
-      {/* Inventory list */}
       {isLoading ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#3B82F6" />
@@ -220,38 +298,39 @@ const InventoriScreen = ({ navigation }) => {
           </Text>
         </View>
       ) : (
-        <>
-          <FlatList
-            data={filteredInventories}
-            renderItem={renderInventoryItem}
-            keyExtractor={(item) => item._id}
-            contentContainerStyle={{ padding: 12 }}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-            }
-            ListEmptyComponent={
-              <View className="flex-1 justify-center items-center py-20">
-                <Text
-                  className="text-gray-500"
-                  style={{ fontFamily: "gilroyRegular" }}
-                >
-                  Tidak ada produk ditemukan
-                </Text>
-              </View>
-            }
-            ListHeaderComponent={
-              <View className="flex-row justify-between mb-2">
-                <Text
-                  className="text-gray-500 text-sm"
-                  style={{ fontFamily: "gilroyRegular" }}
-                >
-                  Total: {filteredInventories.length} dari {inventories.length}{" "}
-                  produk
-                </Text>
-              </View>
-            }
-          />
-        </>
+        <FlatList
+          data={filteredInventories}
+          renderItem={renderInventoryItem}
+          keyExtractor={(item) => item._id || item.sku}
+          contentContainerStyle={{ padding: 12, flexGrow: 1 }}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          }
+          ListEmptyComponent={
+            <View className="flex-1 justify-center items-center py-20">
+              <Text
+                className="text-gray-500"
+                style={{ fontFamily: "gilroyRegular" }}
+              >
+                Tidak ada produk ditemukan
+              </Text>
+              <Text className="text-gray-400 text-xs mt-2">
+                Tarik ke bawah untuk memuat ulang
+              </Text>
+            </View>
+          }
+          ListHeaderComponent={
+            <View className="flex-row justify-between mb-2">
+              <Text
+                className="text-gray-500 text-sm"
+                style={{ fontFamily: "gilroyRegular" }}
+              >
+                Total: {filteredInventories.length} dari {inventories.length}{" "}
+                produk
+              </Text>
+            </View>
+          }
+        />
       )}
 
       <View className="absolute bottom-14 left-0">
