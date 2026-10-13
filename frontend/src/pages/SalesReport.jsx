@@ -351,8 +351,12 @@ const SalesReport = () => {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
       toast.success("Export berhasil");
-    } catch {
-      toast.error("Gagal export detail invoice");
+    } catch (error) {
+      toast.error(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Gagal export detail invoice",
+      );
     } finally {
       toast.dismiss(loadingToastId);
     }

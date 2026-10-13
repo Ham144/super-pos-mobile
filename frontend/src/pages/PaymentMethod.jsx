@@ -275,7 +275,7 @@ const PaymentMethod = () => {
                 <h1 className="text-3xl font-bold text-gray-800">
                   Metode Pembayaran external
                 </h1>
-                <p className="text-gray-500 mt-1 flex items-center gap-1">
+                <div className="text-gray-500 mt-1 flex items-center gap-1">
                   Atur kategori pembayaran offline (pengganti online payment e.g:midtrans), berguna untuk transaksi offline
                   <div
                     className="tooltip tooltip-right"
@@ -283,7 +283,7 @@ const PaymentMethod = () => {
                   >
                     <HelpCircle className="w-4 h-4 text-gray-400" />
                   </div>
-                </p>
+                </div>
               </div>
             </div>
             <button

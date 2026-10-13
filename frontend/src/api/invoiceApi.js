@@ -152,7 +152,7 @@ export const markInvoiceAsPrinted = async (invoiceId) => {
 
 export const getInvoicesByPaymentMethod = async (params) => {
   const response = await axios.get(
-    `${BASE_URL}/api/v1/paymentMethod/getInvoicesByPaymentMethod/${params.paymentMethod}`,
+    `${BASE_URL}/api/v1/payment/getInvoicesByPaymentMethod/${params.paymentMethod}`,
     {
       withCredentials: true,
       params,

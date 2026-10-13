@@ -418,8 +418,7 @@ export const getAllinventories = async (req, res) => {
 
     if (isStateless && data.length) {
       const enriched = await enrichInventoriesWithNavStock(outletId, data, {
-        // GetStatelessInventory invalid di NAV CSI — pakai multiple
-        operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE,
+        operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
       });
       data = enriched.inventories;
       stockSource = enriched.stockSource;
@@ -700,10 +699,10 @@ export const getAllinventoriesMobile = async (req, res) => {
   let navError = null;
 
   // Hanya live page stateless — offline dump tetap Mongo quantity.
-  // Todo: gunakan GetInventoryByLocationMultiple untuk partial yang terlihat di layar.
+  // Ambil stok NAV satu SKU per request untuk halaman yang terlihat.
   if (isStateless && data.length) {
     const enriched = await enrichInventoriesWithNavStock(outletId, data, {
-      operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE,
+      operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
     });
     data = enriched.inventories;
     stockSource = enriched.stockSource;

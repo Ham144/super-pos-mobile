@@ -49,6 +49,7 @@ export const createStatelessBillService = ({
   };
 
   const resolveSoapDefaults = (soapConfig, outlet) => ({
+    locationCode: soapConfig?.defaults?.locationCode || "",
     noSeries:
       soapConfig?.defaults?.noSeries ||
       soapConfig?.noSeries ||
@@ -363,7 +364,7 @@ export const createStatelessBillService = ({
         createdAt: bill.createdAt || existing?.createdAt || new Date(),
       },
       defaults,
-      outlet.kodeOutlet,
+      defaults.locationCode,
     );
 
     const soapResult = await executeNavSoap({

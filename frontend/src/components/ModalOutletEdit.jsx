@@ -4,8 +4,13 @@ import {
   Building2,
   Clock,
   CreditCard,
+  Database,
   FileText,
   Image as ImageIcon,
+  KeyRound,
+  Link2,
+  LoaderCircle,
+  MapPinned,
   MapPin,
   Package,
   RefreshCw,
@@ -33,7 +38,12 @@ const EMPTY_SOAP = {
   usernameNTLM: "",
   passwordNTLM: "",
   timeoutMs: 30000,
-  defaults: { noSeries: "", sellToCustNo: "", sellToCustName: "" },
+  defaults: {
+    locationCode: "",
+    noSeries: "",
+    sellToCustNo: "",
+    sellToCustName: "",
+  },
 };
 
 const EMPTY_AD = {
@@ -88,6 +98,7 @@ export default function ModalOutletEdit({
   const [midtransForm, setMidtransForm] = useState(EMPTY_MIDTRANS);
   const [adForm, setAdForm] = useState(EMPTY_AD);
   const [hasExistingSoapPassword, setHasExistingSoapPassword] = useState(false);
+  const [isLoadingSoap, setIsLoadingSoap] = useState(false);
   const [externalProductForm, setExternalProductForm] = useState(
     EMPTY_EXTERNAL_PRODUCT,
   );
@@ -107,8 +118,23 @@ export default function ModalOutletEdit({
   useEffect(() => {
     if (!outlet?._id) return;
 
+    let isCurrentOutlet = true;
+    setIsLoadingSoap(true);
+    setHasExistingSoapPassword(false);
+    setSoapForm({
+      ...EMPTY_SOAP,
+      defaults: {
+        ...EMPTY_SOAP.defaults,
+        locationCode: outlet.kodeOutlet || "",
+        noSeries: outlet.defaultNoSeries || "",
+        sellToCustNo: outlet.defaultSellToCustNo || "",
+        sellToCustName: outlet.defaultSellToCustName || "",
+      },
+    });
+
     getSoapConfigByOutlet(outlet._id)
       .then((res) => {
+        if (!isCurrentOutlet) return;
         const data = res?.data;
         if (!data) return;
         setSoapForm({
@@ -117,6 +143,7 @@ export default function ModalOutletEdit({
           passwordNTLM: "",
           timeoutMs: data.timeoutMs || 30000,
           defaults: {
+            locationCode: data.defaults?.locationCode || outlet.kodeOutlet || "",
             noSeries:
               data.defaults?.noSeries || outlet.defaultNoSeries || "",
             sellToCustNo:
@@ -132,17 +159,32 @@ export default function ModalOutletEdit({
         setHasExistingSoapPassword(Boolean(data.hasPassword));
       })
       .catch(() => {
+        if (!isCurrentOutlet) return;
         setSoapForm({
           ...EMPTY_SOAP,
           defaults: {
+            locationCode: outlet.kodeOutlet || "",
             noSeries: outlet.defaultNoSeries || "",
             sellToCustNo: outlet.defaultSellToCustNo || "",
             sellToCustName: outlet.defaultSellToCustName || "",
           },
         });
         setHasExistingSoapPassword(false);
+      })
+      .finally(() => {
+        if (isCurrentOutlet) setIsLoadingSoap(false);
       });
-  }, [outlet?._id]);
+
+    return () => {
+      isCurrentOutlet = false;
+    };
+  }, [
+    outlet?._id,
+    outlet?.kodeOutlet,
+    outlet?.defaultNoSeries,
+    outlet?.defaultSellToCustNo,
+    outlet?.defaultSellToCustName,
+  ]);
 
   useEffect(() => {
     getAdConfig()
@@ -293,6 +335,39 @@ export default function ModalOutletEdit({
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
+      if (isLoadingSoap) {
+        toast.error("Tunggu konfigurasi outlet selesai dimuat.");
+        return;
+      }
+
+      const soapEndpoint = soapForm.endpoint.trim();
+      const soapUsername = soapForm.usernameNTLM.trim();
+      const navLocationCode = soapForm.defaults.locationCode.trim();
+      if (outlet.mode === "stateless") {
+        if (!soapEndpoint || !soapUsername || !navLocationCode) {
+          setActiveTab("integrasi");
+          toast.error(
+            "Mode stateless memerlukan endpoint, username, dan NAV Location Code.",
+          );
+          return;
+        }
+        if (!hasExistingSoapPassword && !soapForm.passwordNTLM) {
+          setActiveTab("integrasi");
+          toast.error("Password NTLM wajib diisi untuk konfigurasi baru.");
+          return;
+        }
+        try {
+          const parsedEndpoint = new URL(soapEndpoint);
+          if (!["http:", "https:"].includes(parsedEndpoint.protocol)) {
+            throw new Error("invalid protocol");
+          }
+        } catch {
+          setActiveTab("integrasi");
+          toast.error("Endpoint SOAP harus berupa URL HTTP/HTTPS yang valid.");
+          return;
+        }
+      }
+
       const clientTrim = midtransForm.clientKey.trim();
       const serverTrim = midtransForm.serverKey.trim();
       // Frontend guard — BE juga enforce; ini biar toast jelas sebelum request
@@ -343,12 +418,13 @@ export default function ModalOutletEdit({
       if (serverTrim) outletPayload.midtransServerKey = serverTrim;
       const saveRes = await onSave(outletPayload);
 
-      if (outlet._id && soapForm.endpoint && soapForm.usernameNTLM) {
+      if (outlet._id && soapEndpoint && soapUsername) {
         await saveSoapConfigByOutlet(outlet._id, {
-          endpoint: soapForm.endpoint,
-          usernameNTLM: soapForm.usernameNTLM,
+          endpoint: soapEndpoint,
+          usernameNTLM: soapUsername,
           timeoutMs: Number(soapForm.timeoutMs) || 30000,
           defaults: {
+            locationCode: navLocationCode,
             noSeries: soapForm.defaults.noSeries || "",
             sellToCustNo: soapForm.defaults.sellToCustNo || "",
             sellToCustName: soapForm.defaults.sellToCustName || "",
@@ -378,34 +454,51 @@ export default function ModalOutletEdit({
   };
 
   return (
-    <dialog id="modalOutletEdit" className="modal">
-      <div className="modal-box w-11/12 max-w-3xl max-h-[90vh] p-0 overflow-hidden flex flex-col">
-        <div className="px-6 py-4 border-b bg-gradient-to-r from-blue-600 to-blue-700 text-white flex items-center justify-between shrink-0">
-          <div>
-            <h3 className="font-bold text-lg flex items-center gap-2">
-              <Settings2 className="w-5 h-5" />
+    <dialog id="modalOutletEdit" className="modal modal-bottom sm:modal-middle">
+      <div className="modal-box flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-slate-50 p-0 shadow-2xl sm:w-11/12 sm:!max-w-4xl sm:rounded-3xl">
+        <div className="relative shrink-0 overflow-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-blue-700 px-6 py-5 text-white">
+          <div className="absolute -right-12 -top-16 h-40 w-40 rounded-full bg-cyan-400/15 blur-2xl" />
+          <div className="relative flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 shadow-inner">
+              <Settings2 className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+            <h3 className="text-lg font-bold tracking-tight">
               Konfigurasi Outlet
             </h3>
-            <p className="text-blue-100 text-sm mt-0.5">
-              {outlet.kodeOutlet} — {outlet.namaOutlet}
+            <p className="mt-0.5 truncate text-sm text-blue-100">
+              <span className="font-mono font-semibold">{outlet.kodeOutlet}</span>
+              <span className="px-2 text-blue-300">•</span>
+              {outlet.namaOutlet}
             </p>
+            </div>
           </div>
           <button
             type="button"
-            className="btn btn-sm btn-circle btn-ghost text-white"
+            className="btn btn-sm btn-circle border-0 bg-white/10 text-white hover:bg-white/20"
             onClick={() => document.getElementById("modalOutletEdit")?.close()}
+            aria-label="Tutup modal"
           >
-            ✕
+            <X className="h-4 w-4" />
           </button>
+          </div>
         </div>
 
-        <div role="tablist" className="tabs tabs-boxed m-4 mb-0 shrink-0">
+        <div
+          role="tablist"
+          className="mx-5 mt-5 grid shrink-0 grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm"
+        >
           {TABS.map((tab) => (
             <button
               key={tab.id}
               type="button"
               role="tab"
-              className={`tab ${activeTab === tab.id ? "tab-active" : ""}`}
+              className={`rounded-xl px-3 py-2.5 text-sm font-semibold transition-all ${
+                activeTab === tab.id
+                  ? "bg-blue-600 text-white shadow-md shadow-blue-200"
+                  : "text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              }`}
               onClick={() => setActiveTab(tab.id)}
             >
               {tab.label}
@@ -414,19 +507,18 @@ export default function ModalOutletEdit({
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="overflow-y-auto flex-1 px-6 py-4 space-y-4">
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
             {activeTab === "umum" && (
               <>
-                <Field label="Kode Outlet (NAV Location)" icon={Store}>
+                <Field label="Kode Outlet Aplikasi" icon={Store}>
                   <div
                     role="alert"
                     className="alert alert-warning flex items-start gap-2.5 py-2.5 px-3 mb-2 rounded-lg"
                   >
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     <span className="text-xs text-gray-700 leading-relaxed">
-                      Kode ini harus sesuai dengan{" "}
-                      <strong>NAV location</strong> agar stok yang ditampilkan
-                      benar.
+                      Kode outlet aplikasi tidak harus sama dengan NAV Location
+                      Code. Mapping NAV diatur terpisah pada tab Integrasi.
                     </span>
                   </div>
                   <input
@@ -751,104 +843,76 @@ export default function ModalOutletEdit({
                 </section>
 
                 {outlet.mode === "stateless" && (
-                  <section className="rounded-xl border border-purple-100 bg-purple-50/40 p-4 space-y-3">
-                    <h4 className="font-semibold text-purple-900">
-                      SOAP NAV (transaksi / stock — bukan katalog)
-                    </h4>
-                    <input
-                      type="url"
-                      placeholder="Endpoint WSNav"
-                      className="input input-bordered w-full bg-white"
-                      value={soapForm.endpoint}
-                      onChange={(e) =>
-                        setSoapForm((p) => ({
-                          ...p,
-                          endpoint: e.target.value,
-                        }))
-                      }
-                    />
-                    <div className="grid grid-cols-2 gap-3">
-                      <input
-                        type="text"
-                        placeholder="Username NTLM"
-                        className="input input-bordered bg-white"
-                        value={soapForm.usernameNTLM}
-                        onChange={(e) =>
-                          setSoapForm((p) => ({
-                            ...p,
-                            usernameNTLM: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        type="password"
-                        placeholder={
-                          hasExistingSoapPassword
-                            ? "Password (kosongkan jika tidak ubah)"
-                            : "Password NTLM"
-                        }
-                        className="input input-bordered bg-white"
-                        value={soapForm.passwordNTLM}
-                        onChange={(e) =>
-                          setSoapForm((p) => ({
-                            ...p,
-                            passwordNTLM: e.target.value,
-                          }))
-                        }
-                      />
+                  <section className="overflow-hidden rounded-2xl border border-violet-200 bg-white shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-violet-100 bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-4 text-white">
+                      <div>
+                        <h4 className="flex items-center gap-2 font-semibold">
+                          <Database className="h-4 w-4" />
+                          SOAP NAV · Transaksi & Stok
+                        </h4>
+                        <p className="mt-1 text-xs text-violet-100">
+                          Konfigurasi khusus outlet ini, bukan katalog produk.
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-white/25 bg-white/15 px-3 py-2 text-right backdrop-blur-sm">
+                        <div className="font-mono text-xs font-bold">
+                          {outlet.kodeOutlet || "Tanpa kode"}
+                        </div>
+                        <div className="max-w-52 truncate text-xs text-violet-100">
+                          {outlet.namaOutlet}
+                        </div>
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <input
-                        type="text"
-                        placeholder="No Series (contoh: SO-MG2)"
-                        className="input input-bordered w-full bg-white"
-                        value={soapForm.defaults.noSeries}
-                        onChange={(e) =>
-                          setSoapForm((p) => ({
-                            ...p,
-                            defaults: {
-                              ...p.defaults,
-                              noSeries: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                      <input
-                        type="text"
-                        placeholder="Sell-to Cust No (NAV)"
-                        className="input input-bordered w-full bg-white"
-                        value={soapForm.defaults.sellToCustNo}
-                        onChange={(e) =>
-                          setSoapForm((p) => ({
-                            ...p,
-                            defaults: {
-                              ...p.defaults,
-                              sellToCustNo: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="Default Customer Name (Sell-to Contact)"
-                      className="input input-bordered w-full bg-white"
-                      value={soapForm.defaults.sellToCustName}
-                      onChange={(e) =>
-                        setSoapForm((p) => ({
-                          ...p,
-                          defaults: {
-                            ...p.defaults,
-                            sellToCustName: e.target.value,
-                          },
-                        }))
-                      }
-                    />
-                    <p className="text-xs text-purple-700/80">
-                      No Series + Customer No/Name dipakai NAV bila bill tidak
-                      mengisi customer. Nilai dari seed/.env atau diubah di sini
-                      — bukan fallback runtime.
-                    </p>
+
+                    {isLoadingSoap ? (
+                      <div className="flex items-center justify-center gap-2 px-5 py-12 text-sm text-violet-700">
+                        <LoaderCircle className="h-5 w-5 animate-spin" />
+                        Memuat konfigurasi outlet ini...
+                      </div>
+                    ) : (
+                      <div className="space-y-5 p-5">
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <div className="md:col-span-2">
+                            <Field label="Endpoint WSNav" icon={Link2}>
+                              <input type="url" placeholder="http://server:port/.../Codeunit/WSNav" className="input input-bordered w-full bg-white font-mono text-sm" value={soapForm.endpoint} onChange={(e) => setSoapForm((p) => ({ ...p, endpoint: e.target.value }))} />
+                            </Field>
+                          </div>
+                          <Field label="Username NTLM" icon={KeyRound}>
+                            <input type="text" autoComplete="username" placeholder="DOMAIN\\username" className="input input-bordered w-full bg-white font-mono" value={soapForm.usernameNTLM} onChange={(e) => setSoapForm((p) => ({ ...p, usernameNTLM: e.target.value }))} />
+                          </Field>
+                          <Field label={hasExistingSoapPassword ? "Password NTLM · tersimpan" : "Password NTLM · wajib"} icon={KeyRound}>
+                            <input type="password" autoComplete="new-password" placeholder={hasExistingSoapPassword ? "Kosongkan jika tidak diubah" : "Masukkan password"} className="input input-bordered w-full bg-white" value={soapForm.passwordNTLM} onChange={(e) => setSoapForm((p) => ({ ...p, passwordNTLM: e.target.value }))} />
+                          </Field>
+                        </div>
+
+                        <div className="rounded-xl border-2 border-amber-200 bg-amber-50 p-4">
+                          <Field label="NAV Location Code" icon={MapPinned}>
+                            <input type="text" required placeholder="Contoh: R_GLD" className="input input-bordered w-full bg-white font-mono font-semibold uppercase" value={soapForm.defaults.locationCode} onChange={(e) => setSoapForm((p) => ({ ...p, defaults: { ...p.defaults, locationCode: e.target.value } }))} />
+                          </Field>
+                          <p className="mt-2 flex gap-2 text-xs leading-relaxed text-amber-800">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                            Isi sesuai kode lokasi di NAV. Nilai ini boleh berbeda dari kode outlet aplikasi dan menentukan stok serta transaksi outlet ini.
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Default transaksi NAV</p>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <Field label="No Series">
+                              <input type="text" placeholder="Contoh: SO-MG2" className="input input-bordered w-full bg-white" value={soapForm.defaults.noSeries} onChange={(e) => setSoapForm((p) => ({ ...p, defaults: { ...p.defaults, noSeries: e.target.value } }))} />
+                            </Field>
+                            <Field label="Sell-to Customer No.">
+                              <input type="text" placeholder="Nomor customer di NAV" className="input input-bordered w-full bg-white" value={soapForm.defaults.sellToCustNo} onChange={(e) => setSoapForm((p) => ({ ...p, defaults: { ...p.defaults, sellToCustNo: e.target.value } }))} />
+                            </Field>
+                            <div className="md:col-span-2">
+                              <Field label="Default Customer Name">
+                                <input type="text" placeholder="Sell-to Contact" className="input input-bordered w-full bg-white" value={soapForm.defaults.sellToCustName} onChange={(e) => setSoapForm((p) => ({ ...p, defaults: { ...p.defaults, sellToCustName: e.target.value } }))} />
+                              </Field>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </section>
                 )}
 
@@ -983,10 +1047,10 @@ export default function ModalOutletEdit({
             )}
           </div>
 
-          <div className="px-6 py-4 border-t bg-gray-50 flex gap-2 shrink-0">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-5 py-4 shadow-[0_-8px_24px_rgba(15,23,42,0.04)] sm:px-6">
             <button
               type="button"
-              className="btn btn-ghost flex-1"
+              className="btn btn-ghost order-2 min-w-28 flex-1 sm:order-1"
               onClick={() =>
                 document.getElementById("modalOutletEdit")?.close()
               }
@@ -995,17 +1059,21 @@ export default function ModalOutletEdit({
             </button>
             <button
               type="button"
-              className="btn btn-error btn-outline"
+              className="btn btn-error btn-outline order-3 sm:order-2"
               onClick={onDelete}
             >
               Hapus
             </button>
             <button
               type="submit"
-              className="btn btn-primary flex-1"
-              disabled={isSaving}
+              className="btn btn-primary order-1 w-full border-0 bg-blue-600 shadow-md shadow-blue-200 hover:bg-blue-700 sm:order-3 sm:w-auto sm:flex-1"
+              disabled={isSaving || isLoadingSoap}
             >
-              {isSaving ? "Menyimpan..." : "Simpan Semua"}
+              {isSaving
+                ? "Menyimpan..."
+                : isLoadingSoap
+                  ? "Memuat konfigurasi..."
+                  : "Simpan Semua"}
             </button>
           </div>
         </form>

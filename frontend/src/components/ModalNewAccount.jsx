@@ -353,9 +353,9 @@ const ModalCreateNewAccount = () => {
               Blocked Access By API Specific
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-              {mockBackend.map((api) => (
+              {mockBackend.map((api, index) => (
                 <div
-                  key={api.originalPath}
+                  key={`${api.originalPath}-${index}`}
                   className="bg-gradient-to-br from-purple-50 to-white rounded-xl border border-purple-200 p-4 hover:border-purple-300 hover:shadow-md transition-all group cursor-pointer truncate text-xs"
                 >
                   <div className="flex items-start gap-3">

@@ -162,6 +162,25 @@ export const buildGetInventoryByLocationMultipleXml = ({
   return wrapEnvelope(body);
 };
 
+// Kontrak WSDL WSNav: satu SKU per request, hasil dikembalikan di tag inventory.
+export const buildGetInventoryByLocationXml = ({
+  itemNo,
+  locationCode,
+  inventory = 0,
+  operationName = NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION,
+}) => {
+  const op = operationName || NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION;
+  const body = [
+    `<${op} xmlns="${NAV_CODEUNIT_NS}">`,
+    xmlField("itemNo", itemNo),
+    xmlField("locationCode", locationCode),
+    xmlField("inventory", inventory),
+    `</${op}>`,
+  ].join("");
+
+  return wrapEnvelope(body);
+};
+
 const buildSoapXmlByOperation = (operationKey, payload) => {
   switch (operationKey) {
     case NAV_SOAP_OPERATIONS.SALES_ORDER_AUTO_POSTING_SHIP:
@@ -172,6 +191,12 @@ const buildSoapXmlByOperation = (operationKey, payload) => {
       return buildWsUndoShipmentXml(payload);
     case NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO:
       return buildWsPostInvoiceSOXml(payload);
+    case NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION:
+    case NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION:
+      return buildGetInventoryByLocationXml({
+        ...payload,
+        operationName: operationKey,
+      });
     case NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE:
     case NAV_SOAP_OPERATIONS.GET_STATELESS_INVENTORY:
       return buildGetInventoryByLocationMultipleXml({
@@ -204,6 +229,8 @@ export const buildSoapXml = (operationKey, payload = {}) => {
   const xml = buildSoapXmlByOperation(operationKey, payload);
   if (process.env.NODE_ENV === "development") {
     const isInventory =
+      operationKey === NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION ||
+      operationKey === NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION ||
       operationKey === NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE ||
       operationKey === NAV_SOAP_OPERATIONS.GET_STATELESS_INVENTORY;
     // Inventory di-hit per-SKU (banyak) — jangan flood console dengan full XML

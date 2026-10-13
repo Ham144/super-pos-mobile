@@ -17,8 +17,12 @@ const LevelWrapper = () => {
     queryFn: async () => {
       try {
         const res = await getUserInfo();
-        setUserInfo(res?.userInfo);
-        return res?.userInfo;
+        // React Query tidak menerima `undefined` sebagai data query. Sesi anonim
+        // memang valid di halaman publik, jadi representasikan secara eksplisit
+        // sebagai `null` agar console bersih dan state auth tetap konsisten.
+        const nextUserInfo = res?.userInfo ?? null;
+        setUserInfo(nextUserInfo);
+        return nextUserInfo;
       } catch (error) {
         toast.error(
           error?.response?.data?.message || "Sesi Anda telah berakhir",

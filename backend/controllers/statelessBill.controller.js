@@ -124,7 +124,7 @@ export const buildDefaultStatelessBillService = () =>
       checkInventoryByOutlet({
         outletId,
         skus,
-        operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE,
+        operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
       }),
   });
 
@@ -154,7 +154,7 @@ export const cetakBillStateless = async (req, res) => {
       });
     }
 
-    // Tiap transaksi: loop cek stok NAV dulu (GetInventoryByLocationMultiple).
+    // Tiap transaksi: loop cek stok NAV dulu (GetInventoryOnlyByLocation).
     // Stok 0 / kurang → 409, sebelum discount gate / ship / print.
     if (outletId && lines.length) {
       const skus = [
@@ -165,7 +165,7 @@ export const cetakBillStateless = async (req, res) => {
       const stock = await checkInventoryByOutlet({
         outletId,
         skus,
-        operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE,
+        operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
       });
       const qtyBySku = stock?.quantityBySku || {};
       const shortages = [];

@@ -14,6 +14,7 @@ import { findOrCreateCustomer } from "../utils/findOrCreateCustomer.js";
 import { buildDefaultStatelessBillService } from "../controllers/statelessBill.controller.js";
 import { postNavInvoiceAfterGatewayPaid } from "../utils/statelessBill/postNavInvoiceAfterGatewayPaid.js";
 import { notifyPaymentWhatsappIfPossible } from "../utils/notifyPaymentWhatsapp.js";
+import { buildInvoiceOutletMatch } from "../utils/invoiceOutletFilter.js";
 
 const safeMidtransEnvLabel = () => {
   try {
@@ -951,14 +952,14 @@ router.get("/getInvoicesByPaymentMethod/:id", async (req, res) => {
       paymentMethod: id, // Filter berdasarkan payment method dari params
     };
 
-    // Filter outlet berdasarkan kode invoice
+    // Cocokkan invoice baru dan legacy untuk outlet yang sama.
     if (
       outlet &&
       outlet !== "all" &&
       outlet !== "undefined" &&
       outlet !== "null"
     ) {
-      filter.kodeInvoice = new RegExp(`^${outlet}`, "i");
+      Object.assign(filter, await buildInvoiceOutletMatch(outlet));
     }
 
     // Filter tanggal
@@ -996,9 +997,7 @@ router.get("/getInvoicesByPaymentMethod/:id", async (req, res) => {
     );
 
     // Find invoices with the filter
-    const invoices = await Invoice.find(filter)
-      .sort({ createdAt: -1 })
-      .populate("spg", "name"); // Populate spg info jika diperlukan
+    const invoices = await Invoice.find(filter).sort({ createdAt: -1 });
 
     // Count total amount
     const totalAmount = invoices.reduce(

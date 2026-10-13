@@ -12,6 +12,8 @@ export const NAV_SOAP_OPERATIONS = {
   GET_SALES_SHIPMENT_LINES: "GetSalesShipmentLines",
   WS_UNDO_SHIPMENT: "WsUndoShipment",
   WS_POST_INVOICE_SO: "WsPostInvoiceSO",
+  GET_INVENTORY_ONLY_BY_LOCATION: "GetInventoryOnlyByLocation",
+  GET_INVENTORY_BY_LOCATION: "GetInventoryByLocation",
   GET_INVENTORY_BY_LOCATION_MULTIPLE: "GetInventoryByLocationMultiple",
   GET_STATELESS_INVENTORY: "GetStatelessInventory",
 };

@@ -1,10 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  parseNtlmIdentity,
   parseInventoryPerLocationList,
   resolveNavStockQuantity,
 } from "../utils/soapNav/callSoap.js";
 import { buildQuantityBySkuMap } from "../utils/soapNav/client.js";
+import { buildSoapXml } from "../utils/soapNav/buildXml.js";
+import { NAV_SOAP_OPERATIONS } from "../utils/soapNav/constants.js";
+
+test("parseNtlmIdentity separates DOMAIN\\username for httpntlm", () => {
+  assert.deepEqual(parseNtlmIdentity("RIL\\svc-pos"), {
+    domain: "RIL",
+    username: "svc-pos",
+  });
+  assert.deepEqual(parseNtlmIdentity("svc-pos"), {
+    domain: "",
+    username: "svc-pos",
+  });
+});
+
+test("GetInventoryOnlyByLocation builds scalar WSDL body", () => {
+  const xml = buildSoapXml(
+    NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
+    {
+      itemNo: "CRJ3232",
+      locationCode: "R_GLD",
+      inventory: 0,
+    },
+  );
+
+  assert.match(xml, /<GetInventoryOnlyByLocation\b/);
+  assert.match(xml, /<itemNo>CRJ3232<\/itemNo>/);
+  assert.match(xml, /<locationCode>R_GLD<\/locationCode>/);
+  assert.match(xml, /<inventory>0<\/inventory>/);
+  assert.doesNotMatch(xml, /InventoryPerLocation/);
+});
 
 test("resolveNavStockQuantity uses Quantity even when 0 (Postman / x50033)", () => {
   const block = `

@@ -18,24 +18,38 @@ const normalizeLocationKey = (code) => String(code ?? "").trim().toUpperCase();
 
 const operationNeedsLocationCode = (operationKey) =>
   operationKey === NAV_SOAP_OPERATIONS.SALES_ORDER_AUTO_POSTING_SHIP ||
+  operationKey === NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION ||
+  operationKey === NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION ||
   operationKey === NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE ||
   operationKey === NAV_SOAP_OPERATIONS.GET_STATELESS_INVENTORY;
 
-export const getOutletLocationCode = async (outletId) => {
+export const getOutletLocationCode = async (outletId, soapConfig = null) => {
   const outlet = await Outlet.findById(outletId).select("kodeOutlet").lean();
   if (!outlet) {
     throw new Error("Outlet tidak ditemukan");
   }
 
-  return requireSoapDefault(outlet.kodeOutlet, "kodeOutlet");
+  const config =
+    soapConfig ||
+    (await Soap.findOne({ outlet: outletId })
+      .select("defaults.locationCode")
+      .lean());
+  return requireSoapDefault(
+    config?.defaults?.locationCode,
+    "locationCode",
+  );
 };
 
-const getResolvedLocationCode = async (outletId, payload = {}) => {
+const getResolvedLocationCode = async (
+  outletId,
+  payload = {},
+  soapConfig = null,
+) => {
   if (payload.locationCode) {
     return requireSoapDefault(payload.locationCode, "locationCode");
   }
 
-  return getOutletLocationCode(outletId);
+  return getOutletLocationCode(outletId, soapConfig);
 };
 
 const assertDefaultsForOperation = (soapConfig, operationKey) => {
@@ -87,10 +101,19 @@ export const executeNavSoap = async ({
 
   const resolvedPayload = { ...payload };
   if (operationNeedsLocationCode(operationKey)) {
-    resolvedPayload.locationCode = await getResolvedLocationCode(
+    const locationCode = await getResolvedLocationCode(
       outletId,
       payload,
+      soapConfig,
     );
+    resolvedPayload.locationCode = locationCode;
+    if (operationKey === NAV_SOAP_OPERATIONS.SALES_ORDER_AUTO_POSTING_SHIP) {
+      resolvedPayload.header = {
+        ...(resolvedPayload.header || {}),
+        locationCode:
+          resolvedPayload.header?.locationCode || locationCode,
+      };
+    }
   }
 
   const xmlBody = buildSoapXml(operationKey, resolvedPayload);
@@ -113,6 +136,7 @@ export const executeNavSoap = async ({
     response,
     parsed: {
       returnValue: extractXmlTagValue(response.body, "return_value"),
+      inventory: extractXmlTagValue(response.body, "inventory"),
     },
   };
 };
@@ -176,14 +200,39 @@ const fetchNavStockForOneSku = async ({
   locationCode,
   operationKey,
 }) => {
+  const isSingle =
+    operationKey === NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION ||
+    operationKey === NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION;
   const result = await executeNavSoap({
     outletId,
     operationKey,
-    payload: {
-      items: [{ itemNo: sku, locationCode, quantity: 0 }],
-      locationCode,
-    },
+    payload: isSingle
+      ? { itemNo: sku, locationCode, inventory: 0 }
+      : {
+          items: [{ itemNo: sku, locationCode, quantity: 0 }],
+          locationCode,
+        },
   });
+
+  if (isSingle) {
+    const rawQuantity = result.parsed?.inventory;
+    const quantity = Number(rawQuantity);
+    if (!Number.isFinite(quantity)) {
+      const err = new Error(
+        `NAV ${operationKey}: response SKU ${sku} tidak memuat inventory`,
+      );
+      err.code = "NAV_INVENTORY_MISSING";
+      throw err;
+    }
+
+    return {
+      sku,
+      key: normalizeSkuKey(sku),
+      quantity,
+      parsedItems: [{ itemNo: sku, locationCode, quantity }],
+      result,
+    };
+  }
 
   let parsedItems = parseInventoryPerLocationList(result.response?.body);
   if (!parsedItems.length && result.parsed?.returnValue) {
@@ -206,8 +255,8 @@ const fetchNavStockForOneSku = async ({
 export const checkInventoryByOutlet = async ({
   outletId,
   skus = [],
-  operationKey = NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE,
-  concurrency = 8,
+  operationKey = NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
+  concurrency = 4,
 }) => {
   const locationCode = await getOutletLocationCode(outletId);
   const requestedSkus = [
@@ -223,7 +272,7 @@ export const checkInventoryByOutlet = async ({
     };
   }
 
-  // Selalu 1 SKU / request — selaras Postman; batch multi-line di NAV CSI corrupt qty
+  // Selalu 1 SKU / request. Operasi ini menerima scalar, bukan XmlPort batch.
   const rows = await mapLimit(requestedSkus, concurrency, (sku) =>
     fetchNavStockForOneSku({
       outletId,
@@ -283,7 +332,7 @@ export const enrichInventoriesWithNavStock = async (
   outletId,
   inventories = [],
   {
-    operationKey = NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE,
+    operationKey = NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
   } = {},
 ) => {
   const list = (inventories || []).map((inv) =>
@@ -304,12 +353,7 @@ export const enrichInventoriesWithNavStock = async (
     };
   }
 
-  // GetStatelessInventory invalid di NAV CSI — taruh paling belakang
-  const tryOps = [
-    operationKey,
-    NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE,
-    NAV_SOAP_OPERATIONS.GET_STATELESS_INVENTORY,
-  ].filter((op, idx, arr) => op && arr.indexOf(op) === idx);
+  const tryOps = [operationKey].filter(Boolean);
 
   let lastError = null;
   for (const op of tryOps) {

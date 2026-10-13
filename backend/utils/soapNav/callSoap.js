@@ -79,12 +79,27 @@ export const beautifySoapNavHttpError = (statusCode, responseBody = "") => {
   return err;
 };
 
+export const parseNtlmIdentity = (value = "") => {
+  const raw = String(value).trim();
+  const separatorIndex = raw.indexOf("\\");
+  if (separatorIndex <= 0 || separatorIndex === raw.length - 1) {
+    return { username: raw, domain: "" };
+  }
+
+  return {
+    domain: raw.slice(0, separatorIndex),
+    username: raw.slice(separatorIndex + 1),
+  };
+};
+
 const postSoapRequest = ({ url, username, password, body, soapAction }) =>
   new Promise((resolve, reject) => {
+    const identity = parseNtlmIdentity(username);
     httpntlm.post(
       {
         url,
-        username,
+        username: identity.username,
+        ...(identity.domain ? { domain: identity.domain } : {}),
         password,
         body,
         headers: {

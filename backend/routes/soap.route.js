@@ -57,8 +57,15 @@ router.put("/outlet/:outletId", async (req, res) => {
       });
     }
 
+    if (!defaults?.locationCode?.trim()) {
+      return res.status(400).json({
+        message: "NAV Location Code wajib diisi",
+      });
+    }
+
     const existing = await Soap.findOne({ outlet: outletId }).lean();
     const resolvedDefaults = {
+      locationCode: defaults.locationCode.trim(),
       noSeries: defaults?.noSeries || noSeries || "",
       sellToCustNo: defaults?.sellToCustNo || "",
       sellToCustName: defaults?.sellToCustName || "",
@@ -109,7 +116,7 @@ router.post("/outlet/:outletId/inventory-check", async (req, res) => {
       skus,
       operationKey:
         operationKey ||
-        NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION_MULTIPLE,
+        NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
     });
 
     return res.json({

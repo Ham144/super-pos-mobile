@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 
 export const NAV_SOAP_OPERATIONS = [
   "GetStatelessInventory",
+  "GetInventoryOnlyByLocation",
+  "GetInventoryByLocation",
   "GetInventoryByLocationMultiple",
   "SalesOrderAutoPostingShip",
   "GetSalesShipmentLines",
@@ -61,6 +63,10 @@ const soapSchema = new mongoose.Schema(
       default: [],
     },
     defaults: {
+      locationCode: {
+        type: String,
+        default: "",
+      },
       noSeries: {
         type: String,
         default: "",

@@ -213,8 +213,8 @@ export default function About() {
                     </tr>
                   </thead>
                   <tbody>
-                    {mockBackend.map((api) => (
-                      <tr key={api.originalPath}>
+                    {mockBackend.map((api, index) => (
+                      <tr key={`${api.originalPath}-${index}`}>
                         <td className="font-mono">{api.originalPath}</td>
                         <td>{api.description}</td>
                       </tr>

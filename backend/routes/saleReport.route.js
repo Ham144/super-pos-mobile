@@ -37,14 +37,16 @@ router.get("/sales-report", async (req, res) => {
       }
     }
 
-    // Filter outlet berdasarkan 2 digit pertama kodeInvoice
+    // Invoice baru menyimpan referensi outlet, sedangkan data lama memakai ID
+    // lokal. Gunakan matcher bersama agar laporan tidak kosong ketika kode
+    // invoice tidak diawali kode outlet lengkap.
     if (
       outlet &&
       outlet !== "all" &&
       outlet !== "undefined" &&
       outlet !== "null"
     ) {
-      filter.kodeInvoice = new RegExp(`^${outlet}`, "i");
+      Object.assign(filter, await buildInvoiceOutletMatch(outlet));
     }
 
     // Filter paymentMethod
@@ -757,12 +759,24 @@ router.get("/rangking-payment-method", async (req, res) => {
         effectiveDate: { $ifNull: ["$tanggalBayar", "$createdAt"] },
       },
     });
-    // Mobile sudah kirim start/end of day (ISO). Jangan setHours lagi di server
-    // (timezone server ≠ kasir → bill hilang dari ringkasan).
+    // Web mengirim YYYY-MM-DD, sedangkan mobile dapat mengirim ISO lengkap.
+    // Untuk tanggal web, sertakan seluruh hari terakhir.
     if (startDate || endDate) {
       const dateMatch = {};
-      if (startDate) dateMatch.$gte = new Date(startDate);
-      if (endDate) dateMatch.$lte = new Date(endDate);
+      if (startDate) {
+        const start = new Date(startDate);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+          start.setHours(0, 0, 0, 0);
+        }
+        dateMatch.$gte = start;
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+          end.setHours(23, 59, 59, 999);
+        }
+        dateMatch.$lte = end;
+      }
       pipeline.push({ $match: { effectiveDate: dateMatch } });
     }
 
@@ -903,11 +917,23 @@ router.get("/end-of-day-by-sku", async (req, res) => {
         effectiveDate: { $ifNull: ["$tanggalBayar", "$createdAt"] },
       },
     });
-    // Mobile sudah kirim start/end of day (ISO). Jangan setHours lagi di server.
+    // Web mengirim YYYY-MM-DD, sedangkan mobile dapat mengirim ISO lengkap.
     if (startDate || endDate) {
       const dateMatch = {};
-      if (startDate) dateMatch.$gte = new Date(startDate);
-      if (endDate) dateMatch.$lte = new Date(endDate);
+      if (startDate) {
+        const start = new Date(startDate);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+          start.setHours(0, 0, 0, 0);
+        }
+        dateMatch.$gte = start;
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+          end.setHours(23, 59, 59, 999);
+        }
+        dateMatch.$lte = end;
+      }
       pipeline.push({ $match: { effectiveDate: dateMatch } });
     }
 
