@@ -25,6 +25,7 @@ export const registerDiskon = async (req, res) => {
     skuTanpaSyarat,
     berlakuDari,
     quantityTersedia,
+    authorizedOutlets,
   } = req.body;
 
   if (!judulDiskon) {
@@ -59,6 +60,9 @@ export const registerDiskon = async (req, res) => {
       percentPotonganHarga: percentPotonganHarga,
       skuTanpaSyarat: skuTanpaSyarat || [],
       quantityTersedia: quantityTersedia,
+      authorizedOutlets: Array.isArray(authorizedOutlets)
+        ? authorizedOutlets.filter(Boolean)
+        : [],
     });
 
     return res.json({ message: "berhasil register diskon" });
@@ -110,6 +114,7 @@ export const updateDiskon = async (req, res) => {
     percentPotonganHarga,
     skuTanpaSyarat,
     quantityTersedia,
+    authorizedOutlets,
   } = req.body;
   try {
     if (RpPotonganHarga && percentPotonganHarga) {
@@ -119,20 +124,23 @@ export const updateDiskon = async (req, res) => {
       });
     }
 
+    const $set = {
+      judulDiskon,
+      description,
+      berlakuHingga: new Date(berlakuHingga).toISOString(),
+      berlakuDari,
+      RpPotonganHarga: RpPotonganHarga?.$numberDecimal,
+      percentPotonganHarga: percentPotonganHarga?.$numberDecimal,
+      skuTanpaSyarat: skuTanpaSyarat || [],
+      quantityTersedia,
+    };
+    if (Array.isArray(authorizedOutlets)) {
+      $set.authorizedOutlets = authorizedOutlets.filter(Boolean);
+    }
+
     const response = await DaftartDiskon.findOneAndUpdate(
       { _id },
-      {
-        $set: {
-          judulDiskon,
-          description,
-          berlakuHingga: new Date(berlakuHingga).toISOString(),
-          berlakuDari,
-          RpPotonganHarga: RpPotonganHarga?.$numberDecimal,
-          percentPotonganHarga: percentPotonganHarga?.$numberDecimal,
-          skuTanpaSyarat: skuTanpaSyarat || [],
-          quantityTersedia,
-        },
-      }
+      { $set },
     );
 
     if (!response) {
@@ -149,7 +157,22 @@ export const updateDiskon = async (req, res) => {
 
 export const getAllDiskon = async (req, res) => {
   try {
-    const rawData = await DaftartDiskon.find({});
+    const outletId =
+      req.query?.outletId ||
+      req.userDB?.currentOutlet ||
+      req.user?.currentOutlet ||
+      null;
+    // Kosong authorizedOutlets = global. Filter outlet: global ATAU termasuk outlet ini.
+    const filter = outletId
+      ? {
+          $or: [
+            { authorizedOutlets: { $exists: false } },
+            { authorizedOutlets: { $size: 0 } },
+            { authorizedOutlets: outletId },
+          ],
+        }
+      : {};
+    const rawData = await DaftartDiskon.find(filter);
     return res.json({
       message: "Berhasil mengambil data diskon",
       data: rawData,

@@ -771,8 +771,33 @@ export const useBillOperations = ({
   };
 
   //cetak bill customer
-  const handleCetakBill = async ({ fromResume = false } = {}) => {
-    // Prevent multiple calls within 2 seconds
+  const handleCetakBill = async ({
+    fromResume = false,
+    paymentMethod: paymentMethodArg,
+    spg: spgArg,
+  } = {}) => {
+    // Baca store terkini — DetailModal setSpg/setPaymentMethod lalu langsung
+    // panggil ini; jangan andalkan closure render lama (efek "klik 2x").
+    const storeBill = useCurrentBill.getState();
+    const paymentMethod = paymentMethodArg ?? storeBill.paymentMethod;
+    const spg = spgArg ?? storeBill.spg;
+
+    if (printFlowInFlightRef.current) {
+      ToastAndroid?.show("Sedang memproses cetak…", ToastAndroid.SHORT);
+      return;
+    }
+
+    if (!paymentMethod || !spg?.name) {
+      console.log(
+        "paymentMethod atau spg tidak lengkap",
+        `${paymentMethod} -- ${spg?.name}`,
+      );
+      setIsShowPaymentMethodModal(true);
+      setHandleCetakBillContinueFlow(true); //buat ingatin lanjutkan flow
+      return;
+    }
+
+    // Debounce hanya setelah validasi lolos (buka modal jangan makan cooldown)
     const now = Date.now();
     if (now - lastPrintTimestamp < 2000) {
       ToastAndroid?.show(
@@ -781,25 +806,10 @@ export const useBillOperations = ({
       );
       return;
     }
-    if (printFlowInFlightRef.current) {
-      ToastAndroid?.show("Sedang memproses cetak…", ToastAndroid.SHORT);
-      return;
-    }
 
     printFlowInFlightRef.current = true;
     setLastPrintTimestamp(now);
-    setLoadingPrinting(true); // Set loading at the start
-    if (!paymentMethod || !spg?.name) {
-      console.log(
-        "paymentMethod atau spg tidak lengkap",
-        `${paymentMethod} -- ${spg?.name}`,
-      );
-      setIsShowPaymentMethodModal(true);
-      setHandleCetakBillContinueFlow(true); //buat ingatin lanjutkan flow
-      printFlowInFlightRef.current = false;
-      setLoadingPrinting(false); // Reset loading before return
-      return;
-    }
+    setLoadingPrinting(true);
 
     // true setelah API cetak-bill (ship / Midtrans pending) sukses — Bayar jangan terkunci walau printer gagal
     let markedPrintedAfterNav = false;
@@ -987,7 +997,7 @@ export const useBillOperations = ({
           await loadDefaultPrinterConfig();
         const printerReady =
           config?.tipePrinter && config?.ipPrinter && config?.portPrinter;
-
+        
         if (printerConfigError || !printerReady) {
           if (markedPrintedAfterNav) {
             Alert.alert(

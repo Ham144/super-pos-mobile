@@ -1,6 +1,10 @@
 import ExternalProductReference from "../models/ExternalProductRefrence.js";
 import Outlet from "../models/Outlet.model.js";
-import { syncExternalProductsForOutlet } from "../utils/externalProductSync.js";
+import InventoryRefrensi from "../models/InventoryRefrensi.model.js";
+import {
+  sanitizeSourceUrl,
+  syncExternalProductsForOutlet,
+} from "../utils/externalProductSync.js";
 
 const sanitizeConfig = (config) => {
   if (!config) return null;
@@ -10,6 +14,40 @@ const sanitizeConfig = (config) => {
     ...safeConfig,
     hasApiKey: Boolean(x_api_key),
   };
+};
+
+const buildConfigPayload = ({
+  outletId,
+  url,
+  searchKey,
+  pageLimit,
+  x_api_key,
+  method,
+  existing,
+}) => {
+  const cleanUrl = sanitizeSourceUrl(url);
+  if (!cleanUrl) {
+    throw new Error("url wajib diisi");
+  }
+
+  const updatePayload = {
+    outlet: outletId,
+    url: cleanUrl,
+    searchKey:
+      typeof searchKey === "string"
+        ? searchKey.trim()
+        : existing?.searchKey || "",
+    pageLimit: Number(pageLimit) || existing?.pageLimit || 1000,
+    method: method || existing?.method || "GET",
+  };
+
+  if (x_api_key) {
+    updatePayload.x_api_key = x_api_key;
+  } else if (!existing) {
+    updatePayload.x_api_key = "";
+  }
+
+  return updatePayload;
 };
 
 export const getExternalProductConfigByOutlet = async (req, res) => {
@@ -52,28 +90,15 @@ export const saveExternalProductConfigByOutlet = async (req, res) => {
       outlet: outletId,
     });
 
-    let cleanUrl = url.trim();
-    try {
-      const parsed = new URL(cleanUrl);
-      parsed.search = "";
-      cleanUrl = parsed.toString();
-    } catch {
-      cleanUrl = cleanUrl.split("?")[0];
-    }
-
-    const updatePayload = {
-      outlet: outletId,
-      url: cleanUrl,
-      searchKey: typeof searchKey === "string" ? searchKey.trim() : "",
-      pageLimit: Number(pageLimit) || 1000,
-      method: method || "GET",
-    };
-
-    if (x_api_key) {
-      updatePayload.x_api_key = x_api_key;
-    } else if (!existing) {
-      updatePayload.x_api_key = "";
-    }
+    const updatePayload = buildConfigPayload({
+      outletId,
+      url,
+      searchKey,
+      pageLimit,
+      x_api_key,
+      method,
+      existing,
+    });
 
     const saved = await ExternalProductReference.findOneAndUpdate(
       { outlet: outletId },
@@ -91,7 +116,7 @@ export const saveExternalProductConfigByOutlet = async (req, res) => {
       data: sanitizeConfig(saved),
     });
   } catch (error) {
-    return res.status(500).json({ message: error.message });
+    return res.status(400).json({ message: error.message });
   }
 };
 
@@ -116,7 +141,35 @@ export const deleteExternalProductConfigByOutlet = async (req, res) => {
     );
 
     return res.json({
-      message: "Referensi produk eksternal berhasil dihapus",
+      message: "Konfigurasi sumber referensi dihapus (InventoryRefrensi tetap)",
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+/** Hapus semua InventoryRefrensi milik outlet (katalog lokal outlet dikosongkan). */
+export const clearOutletInventory = async (req, res) => {
+  try {
+    const { outletId } = req.params;
+
+    const outlet = await Outlet.findById(outletId).select("_id kodeOutlet").lean();
+    if (!outlet) {
+      return res.status(404).json({ message: "Outlet tidak ditemukan" });
+    }
+
+    const result = await InventoryRefrensi.deleteMany({ outlet: outletId });
+
+    await ExternalProductReference.updateOne(
+      { outlet: outletId },
+      {
+        $unset: { lastSyncedAt: 1, lastSyncSummary: 1 },
+      },
+    );
+
+    return res.json({
+      message: `Inventory outlet ${outlet.kodeOutlet || outletId} dikosongkan`,
+      data: { deletedCount: result.deletedCount || 0 },
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -126,8 +179,9 @@ export const deleteExternalProductConfigByOutlet = async (req, res) => {
 export const syncExternalProductByOutlet = async (req, res) => {
   try {
     const { outletId } = req.params;
-    const { url, searchKey, pageLimit, x_api_key, method } = req.body || {};
-    
+    const { url, searchKey, pageLimit, x_api_key, method, clearBefore } =
+      req.body || {};
+
     const outlet = await Outlet.findById(outletId).select("kodeOutlet").lean();
     if (!outlet) {
       return res.status(404).json({ message: "Outlet tidak ditemukan" });
@@ -137,34 +191,16 @@ export const syncExternalProductByOutlet = async (req, res) => {
       outlet: outletId,
     }).lean();
 
-    // Boleh kirim URL di body saat inisialisasi / renew sekali jalan
     if (url?.trim()) {
-      let cleanUrl = url.trim();
-      try {
-        const parsed = new URL(cleanUrl);
-        parsed.search = "";
-        cleanUrl = parsed.toString();
-      } catch {
-        cleanUrl = cleanUrl.split("?")[0];
-      }
-
-      const updatePayload = {
-        outlet: outletId,
-        url: cleanUrl,
-        searchKey:
-          typeof searchKey === "string"
-            ? searchKey.trim()
-            : config?.searchKey || "",
-        pageLimit: Number(pageLimit) || config?.pageLimit || 1000,
-        method: method || config?.method || "GET",
-      };
-      
-
-      if (x_api_key) {
-        updatePayload.x_api_key = x_api_key;
-      } else if (!config) {
-        updatePayload.x_api_key = "";
-      }
+      const updatePayload = buildConfigPayload({
+        outletId,
+        url,
+        searchKey,
+        pageLimit,
+        x_api_key,
+        method,
+        existing: config,
+      });
 
       config = await ExternalProductReference.findOneAndUpdate(
         { outlet: outletId },
@@ -181,8 +217,14 @@ export const syncExternalProductByOutlet = async (req, res) => {
     if (!config) {
       return res.status(404).json({
         message:
-          "Belum ada sumber referensi produk. Isi URL lalu jalankan inisialisasi.",
+          "Belum ada sumber referensi produk. Isi URL (sertakan organization=…) lalu inisialisasi.",
       });
+    }
+
+    let clearedBefore = 0;
+    if (clearBefore) {
+      const cleared = await InventoryRefrensi.deleteMany({ outlet: outletId });
+      clearedBefore = cleared.deletedCount || 0;
     }
 
     const summary = await syncExternalProductsForOutlet({
@@ -207,9 +249,10 @@ export const syncExternalProductByOutlet = async (req, res) => {
     );
 
     return res.json({
-      message:
-        "Referensi produk berhasil ditulis ke InventoryRefrensi (inisialisasi/renew)",
-      data: summary,
+      message: clearBefore
+        ? "Katalog outlet dikosongkan lalu ditulis ulang dari sumber"
+        : "Referensi produk ditulis ke InventoryRefrensi (upsert/timpa per SKU)",
+      data: { ...summary, clearedBefore },
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });

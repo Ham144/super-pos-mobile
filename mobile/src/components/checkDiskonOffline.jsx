@@ -5,10 +5,10 @@ import {
   useDebouceTime,
   useDiskonOffline,
   useFiturEnabled,
+  useOutlet,
 } from "../store";
-import { View, Text, ToastAndroid, Alert } from "react-native";
+import { View, Text, ToastAndroid } from "react-native";
 import { Scissors } from "lucide-react-native";
-import { environment } from "../constant";
 
 const CheckDiskonOffline = () => {
   const { currentBill, diskon, setDiskon } = useCurrentBill();
@@ -16,6 +16,8 @@ const CheckDiskonOffline = () => {
   const [diskonCache, setDiskonCache] = useState(new Map());
   const { diskonEnabled } = useFiturEnabled();
   const { debounceTime } = useDebouceTime();
+  const { outlet } = useOutlet();
+  const myOutletId = outlet?._id ? String(outlet._id) : null;
 
   //diskonDB jadi map untuk pencarian lebih cepat
   const diskonMap = useMemo(() => {
@@ -52,6 +54,17 @@ const CheckDiskonOffline = () => {
             diskon?.quantityTersedia === 0
           )
             continue;
+
+          // authorizedOutlets kosong = global; isi = hanya outlet tersebut
+          const allowed = diskon?.authorizedOutlets;
+          if (Array.isArray(allowed) && allowed.length > 0) {
+            if (
+              !myOutletId ||
+              !allowed.map(String).includes(myOutletId)
+            ) {
+              continue;
+            }
+          }
 
           rupiah = diskon?.percentPotonganHarga?.$numberDecimal
             ? item.totalRp * diskon.percentPotonganHarga?.$numberDecimal
@@ -115,7 +128,7 @@ const CheckDiskonOffline = () => {
         }
       }
     } catch (error) {
-      console.log(error);
+      ToastAndroid.show(error?.message || "Terjadi kesalahan saat memuat diskon", ToastAndroid.SHORT);
       return
     }
   };

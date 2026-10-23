@@ -358,43 +358,6 @@ export default function ModalRegisterOutlet({
               <p className="text-sm badge p-6 text-wrap w-full font-semibold text-gray-600 mb-4 font-mono">
                 Assign dengan mengedit outlet
               </p>
-              {/* Logo */}
-              <div>
-                <label className="block font-semibold text-gray-700">
-                  Logo Outlet
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="w-full border px-4 py-2 rounded-lg"
-                  onChange={(e) => {
-                    const file = e.target.files[0];
-                    if (file) {
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        setNewOutletForm({
-                          ...newOutletForm,
-                          logo: reader.result,
-                        });
-                      };
-                      reader.readAsDataURL(file);
-                    }
-                  }}
-                />
-                {/* Preview Logo */}
-                {newOutletForm?.logo && (
-                  <div className="mt-3">
-                    <p className="text-sm font-semibold text-gray-600">
-                      Preview Logo:
-                    </p>
-                    <img
-                      src={newOutletForm.logo}
-                      alt="Preview Logo"
-                      className="mt-2 w-32 h-32 object-cover rounded-lg border shadow-sm"
-                    />
-                  </div>
-                )}
-              </div>
             </div>
           </form>
         </div>

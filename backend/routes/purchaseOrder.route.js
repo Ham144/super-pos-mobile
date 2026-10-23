@@ -9,6 +9,14 @@ import { stackTracingSku } from "../utils/stackTracingSku.js";
 import { validatePoItems } from "../utils/validatePoSkus.js";
 import { parsePurchaseOrdersFromCsv } from "../utils/parsePoImportCsv.js";
 
+/** Resolve outlet untuk multi-tenant PO (body/query → currentOutlet user). */
+const resolvePoOutletId = (req) =>
+  req.body?.outletId ||
+  req.query?.outletId ||
+  req.userDB?.currentOutlet ||
+  req.user?.currentOutlet ||
+  null;
+
 const router = Router();
 // Buat direktori uploads jika belum ada
 const uploadPath = "./uploads";
@@ -107,16 +115,29 @@ router.post("/importPurchaseOrder", upload.single("file"), async (req, res) => {
       });
     }
 
+    const outletId = resolvePoOutletId(req);
+    if (!outletId) {
+      return res.status(400).json({
+        message:
+          "Outlet wajib untuk import PO (pilih outlet / pastikan currentOutlet terisi)",
+      });
+    }
+
     const savedPOs = [];
     let replacedCount = 0;
 
     for (const po of results) {
       const erp = po.Erp?.trim();
-      const deleted = await PurchaseOrder.deleteOne({ Erp: erp });
+      // Unik per outlet (bukan global Erp) — legacy tanpa outlet tetap bisa diganti
+      const deleted = await PurchaseOrder.deleteOne({
+        Erp: erp,
+        $or: [{ outlet: outletId }, { outlet: null }],
+      });
       if (deleted.deletedCount > 0) replacedCount++;
 
       const created = await PurchaseOrder.create({
         Erp: erp,
+        outlet: outletId,
         plat: po.plat || "",
         dibuatOleh: currentLoginUser?.username || "",
         items: po.items.map((item) => ({
@@ -160,8 +181,17 @@ router.post("/importPurchaseOrder", upload.single("file"), async (req, res) => {
 //for purchase order create
 router.get("/getAllPurchaseOrder", async (req, res) => {
   try {
-    const { startDate, endDate, ...otherFilters } = req.query;
+    const { startDate, endDate, outletId: outletIdQuery, ...otherFilters } =
+      req.query;
+    // Jangan biarkan query arbitrary menimpa filter outlet
+    delete otherFilters.outlet;
     let filterList = { ...otherFilters };
+
+    const outletId = outletIdQuery || resolvePoOutletId(req);
+    if (outletId && outletId !== "all") {
+      // Sertakan legacy PO tanpa outlet agar data lama masih terlihat
+      filterList.$or = [{ outlet: outletId }, { outlet: null }];
+    }
 
     // Add date range filtering if dates are provided
     if (startDate || endDate) {
@@ -194,6 +224,7 @@ router.get("/getAllPurchaseOrder", async (req, res) => {
 router.post("/createPurchaseOrder", async (req, res) => {
   const { Erp, plat, items } = req.body;
   const currentLoginUserId = req.user.userId;
+  const outletId = resolvePoOutletId(req);
 
   const myUSer = await UserRefrensi.findOne({ _id: currentLoginUserId }).select(
     "username"
@@ -235,9 +266,17 @@ router.post("/createPurchaseOrder", async (req, res) => {
     });
   }
 
+  if (!outletId) {
+    return res.status(400).json({
+      message:
+        "Outlet wajib untuk membuat PO (kirim outletId atau pastikan currentOutlet terisi)",
+    });
+  }
+
   try {
     const newPurchaseOrder = await PurchaseOrder.create({
       Erp: Erp?.trim(),
+      outlet: outletId,
       plat: plat || "",
       dibuatOleh: myUSer.username || "",
       items: normalizedItems.map((item) => ({

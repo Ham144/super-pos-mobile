@@ -79,14 +79,16 @@ const authorize = async (req, res, next) => {
     }
 
     const normalizedRequestUrl = normalizeUrl(req.originalUrl);
-    const isBlocked = (userDB.blockedAccess || []).some((blockedPath) =>
+    const matchedBlock = (userDB.blockedAccess || []).find((blockedPath) =>
       normalizedRequestUrl.startsWith(normalizeUrl(blockedPath)),
     );
 
-    if (isBlocked) {
-      return res
-        .status(403)
-        .json({ message: "Maaf, Anda tidak memiliki akses Fitur ini" });
+    if (matchedBlock) {
+      return res.status(403).json({
+        message: `Anda tidak diizinkan oleh administrator IT melakukan tindakan barusan. Minta buka block ${matchedBlock}`,
+        code: "ACCESS_BLOCKED",
+        blockedPath: matchedBlock,
+      });
     }
 
     next();

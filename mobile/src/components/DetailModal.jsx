@@ -156,17 +156,29 @@ const DetailModal = ({ visible, setModalVisible, handleCetakBill }) => {
     setFilteredSpgList(filtered);
   };
 
+  const [confirming, setConfirming] = useState(false);
+
   const handleKonfirmasi = async () => {
-    if (!selectedSpg || !selectedPaymentMethod) {
+    if (!selectedSpg || !selectedPaymentMethod || confirming) {
       return;
     }
 
-    setSpg(selectedSpg);
-    setPaymentMethod(selectedPaymentMethod.method);
-    setModalVisible(false);
+    setConfirming(true);
+    try {
+      setSpg(selectedSpg);
+      setPaymentMethod(selectedPaymentMethod.method);
+      setModalVisible(false);
 
-    if (handleCetakBill) {
-      await handleCetakBill({});
+      // Kirim nilai terpilih eksplisit — jangan andalkan closure render lama
+      if (handleCetakBill) {
+        await handleCetakBill({
+          fromResume: false,
+          paymentMethod: selectedPaymentMethod.method,
+          spg: selectedSpg,
+        });
+      }
+    } finally {
+      setConfirming(false);
     }
   };
 
@@ -183,7 +195,10 @@ const DetailModal = ({ visible, setModalVisible, handleCetakBill }) => {
 
     return methods.map((method) => {
       const isSelected =
-        selectedPaymentMethod?._id && selectedPaymentMethod._id === method._id;
+        (selectedPaymentMethod?._id &&
+          selectedPaymentMethod._id === method._id) ||
+        (!!selectedPaymentMethod?.method &&
+          selectedPaymentMethod.method === method.method);
 
       return (
         <TouchableOpacity
@@ -192,6 +207,7 @@ const DetailModal = ({ visible, setModalVisible, handleCetakBill }) => {
             isSelected ? "border-blue-600 bg-blue-50" : "border-gray-200 bg-white"
           }`}
           onPress={() => handleSelectPaymentMethod(method)}
+          activeOpacity={0.7}
         >
           <View className="flex-row items-center justify-between">
             <View className="flex-1 pr-3">
@@ -250,7 +266,11 @@ const DetailModal = ({ visible, setModalVisible, handleCetakBill }) => {
             </Text>
           </View>
     
-          <ScrollView className="max-h-[60vh]">
+          <ScrollView
+            className="max-h-[60vh]"
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+          >
             <View className="gap-4">
               <View className="rounded-xl bg-gray-100 p-3">
                 <Text className="mb-2 text-sm font-bold text-gray-700">
@@ -263,7 +283,10 @@ const DetailModal = ({ visible, setModalVisible, handleCetakBill }) => {
                   onChangeText={handleSearch}
                 />
                 <View className="mt-3 max-h-[220px]">
-                  <ScrollView>
+                  <ScrollView
+                    keyboardShouldPersistTaps="handled"
+                    nestedScrollEnabled
+                  >
                     {filteredSpgList.map((spgItem) => {
                       const isSelected =
                         selectedSpg && spgItem._id === selectedSpg._id;
@@ -373,7 +396,11 @@ const DetailModal = ({ visible, setModalVisible, handleCetakBill }) => {
                       ? "Metode Midtrans"
                       : "Metode Fallback"}
                   </Text>
-                  <ScrollView className="max-h-[220px]">
+                  <ScrollView
+                    className="max-h-[220px]"
+                    keyboardShouldPersistTaps="handled"
+                    nestedScrollEnabled
+                  >
                     {selectedMode === "midtrans"
                       ? renderMethodList(midtransMethods)
                       : renderMethodList(fallbackMethods)}
@@ -393,16 +420,17 @@ const DetailModal = ({ visible, setModalVisible, handleCetakBill }) => {
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              className={`flex-1 py-3 rounded-lg active:opacity-80 ${
-                selectedSpg && selectedPaymentMethod
+              className={`flex-1 py-3 rounded-lg ${
+                selectedSpg && selectedPaymentMethod && !confirming
                   ? "bg-blue-600"
                   : "bg-blue-300"
               }`}
-              disabled={!selectedSpg || !selectedPaymentMethod}
+              disabled={!selectedSpg || !selectedPaymentMethod || confirming}
               onPress={handleKonfirmasi}
+              activeOpacity={0.7}
             >
               <Text className="text-center text-white font-semibold">
-                Konfirmasi & Lanjut
+                {confirming ? "Memproses…" : "Konfirmasi & Lanjut"}
               </Text>
             </TouchableOpacity>
           </View>

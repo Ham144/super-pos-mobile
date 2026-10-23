@@ -36,6 +36,34 @@ const printerFormatter = {
     const gap = Math.max(1, paperWidth - safeLabel.length - safeValue.length);
     return `${safeLabel}${" ".repeat(gap)}${safeValue}`;
   },
+
+  /**
+   * ESC/POS CODE128 (1D) — GS k m=73, Code Set B.
+   * Cocok untuk nomor SI NAV (mis. SI/RTL-…).
+   */
+  buildCode128Barcode: (data, { height = 80, width = 2, hri = 2 } = {}) => {
+    const content = String(data ?? "").trim();
+    if (!content || content === "-" || /^off\s*mode$/i.test(content)) {
+      return "";
+    }
+    const escaped = content.replace(/\{/g, "{{");
+    const payload = `{B${escaped}`;
+    const n = payload.length;
+    if (n < 2 || n > 255) return "";
+
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v | 0));
+    return (
+      "\x1D\x68" +
+      String.fromCharCode(clamp(height, 1, 255)) + // GS h n — tinggi
+      "\x1D\x77" +
+      String.fromCharCode(clamp(width, 2, 6)) + // GS w n — lebar modul
+      "\x1D\x48" +
+      String.fromCharCode(clamp(hri, 0, 3)) + // GS H n — HRI di bawah
+      "\x1D\x6B\x49" +
+      String.fromCharCode(n) +
+      payload
+    );
+  },
 };
 
 export default printerFormatter;

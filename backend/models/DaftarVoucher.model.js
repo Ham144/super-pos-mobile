@@ -38,6 +38,13 @@ const daftarVoucherSchema = new mongoose.Schema(
       //item yang bisa triger future voucher
       type: [String],
     },
+    /** Kosong = semua outlet. Isi = hanya outlet tersebut (parity promo/diskon). */
+    authorizedOutlets: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Outlet",
+      },
+    ],
     quantityTersedia: {
       //decrement bahkan sebelum terjadi redeem (offline)
       type: Number,

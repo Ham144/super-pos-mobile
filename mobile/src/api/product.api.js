@@ -114,13 +114,12 @@ export const getAllInventoriesOnlineInitial = async (
     limit = 50,
     searchKey = "",
   ) => {
-    const token = await AsyncStorage.getItem("token");
     const params = new URLSearchParams({
       page: String(page),
       limit: String(limit),
     });
     if (searchKey) params.set("searchKey", searchKey);
-    
+
     const response = await axios.get(
       `${await getBaseUrl()}/api/v1/inventories/getAllinventoriesMobile?${params.toString()}`,
       {

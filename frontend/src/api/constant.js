@@ -149,6 +149,11 @@ export const mockBackend = [
     description: "API untuk memperbarui data pengguna",
   },
   {
+    originalPath: "/api/v1/auth/applyAccessProfile",
+    description:
+      "API untuk menerapkan Access Profile (IAM) ke banyak akun sekaligus",
+  },
+  {
     originalPath: "/api/v1/auth/getUserInfo",
     description: "API untuk mendapatkan informasi dasar dirinya sendiri",
   },
@@ -514,8 +519,8 @@ export const mockBackend = [
 
   // Sync Mobile Routes
   {
-    originalPath: "/api/v1/sinkronisasi/syncDiskonPromoVoucher",
-    description: "API untuk sinkronisasi data offline mobile dengan database",
+    originalPath: "/api/v1/sinkronisasi/sync-offline-mode",
+    description: "API sync offline mobile (inventory, promo, diskon, voucher, bill)",
   },
 
   // Email Routes
@@ -605,67 +610,152 @@ export const mockBackend = [
     originalPath: "/api/v1/payment/payment/shopeepay",
     description: "API untuk pembayaran melalui ShopeePay (no used)",
   },
-  // Inventory Stats Routes
+  // Inventory Stats Routes (mount nyata: /api/v1/inventoryStat)
   {
-    originalPath: "/api/v1/inventory/getInventoryStats",
+    originalPath: "/api/v1/inventoryStat/getInventoryStats",
     description:
-      "API untuk mendapatkan statistik inventory termasuk jumlah stok, nilai total, dan item stok kosong/menipis",
+      "API statistik inventory (stok, nilai, kosong/menipis)",
   },
   {
-    originalPath: "/api/v1/inventory/searchInventoryByStockCategory",
+    originalPath: "/api/v1/inventoryStat/searchInventoryByStockCategory",
     description:
-      "API untuk mencari inventory berdasarkan kategori stok (kosong, menipis, normal) dengan pagination dan filter",
+      "API cari inventory by kategori stok (kosong, menipis, normal)",
   },
   // Purchase Order Status Routes
   {
     originalPath: "/api/v1/purchaseOrder/getPurchaseOrderByStatus",
     description:
-      "API untuk mendapatkan purchase order berdasarkan status (completed, pending) dengan pagination dan filter",
+      "API purchase order by status (completed, pending) + pagination",
   },
-  // Payment Method Routes
+  // Payment Method Routes (mount nyata: /api/v1/payment — BUKAN /paymentMethod)
   {
-    originalPath: "/api/v1/paymentMethod/getAllPaymentMethod",
-    description: "API untuk mendapatkan semua metode pembayaran",
-  },
-  {
-    originalPath: "/api/v1/paymentMethod/createPaymentMethod",
-    description: "API untuk membuat metode pembayaran baru",
+    originalPath: "/api/v1/payment/getAllPaymentMethod",
+    description: "API mendapatkan semua metode pembayaran",
   },
   {
-    originalPath: "/api/v1/paymentMethod/deletePaymentMethod",
-    description: "API untuk menghapus metode pembayaran",
+    originalPath: "/api/v1/payment/createPaymentMethod",
+    description: "API membuat metode pembayaran baru",
   },
   {
-    originalPath: "/api/v1/paymentMethod/togglePaymentMethodStatus",
-    description: "API untuk disable/enable metode pembayaran unt",
+    originalPath: "/api/v1/payment/updatePaymentMethod",
+    description: "API update metode pembayaran",
+  },
+  {
+    originalPath: "/api/v1/payment/deletePaymentMethod",
+    description: "API hapus metode pembayaran",
+  },
+  {
+    originalPath: "/api/v1/payment/togglePaymentMethodStatus",
+    description: "API disable/enable metode pembayaran",
+  },
+  {
+    originalPath: "/api/v1/payment/request-token",
+    description: "API Midtrans request token / charge",
   },
   // Document Routes
   {
-    originalPath: "/api/v1/document/upload",
-    description: "API untuk mengunggah artikel dokumentasi",
+    originalPath: "/api/v1/document",
+    description: "Prefix API dokumentasi artikel",
+  },
+  {
+    originalPath: "/api/v1/download",
+    description: "Prefix API download/upload APK",
   },
   // Settlement Routes
   {
     originalPath: "/api/v1/settlement/printSettlementMobile",
-    description: "API untuk mencetak settlement report",
+    description: "API cetak settlement report mobile",
   },
-  // Brand Routes
+  // Outlet / brand extras
   {
     originalPath: "/api/v1/outlet/linkBrandToOutlet",
-    description: "API untuk mengubah brand yang terhubung ke outlet",
+    description: "API link brand ke outlet",
   },
   {
-    originalPath: "/api/v1/outlet/getBrandByOutletId",
-    description: "API untuk mendapatkan brand yang terhubung ke outlet",
+    originalPath: "/api/v1/outlet/assignSpgToOutlet",
+    description: "API assign SPG ke outlet",
   },
   {
-    originalPath: "/api/v1/inventory/getAllinventoriesMobile",
-    description: "API khusus Mobiel tuk mendapatkan initial inventory by brand",
+    originalPath: "/api/v1/outlet/simple-outlet-list",
+    description: "API list outlet sederhana",
   },
   {
-    originalPath: "/api/v1/saleReport/rangking-payment-method",
-    description:
-      "API untuk mendapatkan data penjualan berdasarkan metode pembayaran",
+    originalPath: "/api/v1/outlet/switch-outlet",
+    description: "API ganti currentOutlet user",
+  },
+  {
+    originalPath: "/api/v1/brand/getBrandByOutletId",
+    description: "API brand by outlet",
+  },
+  {
+    originalPath: "/api/v1/inventories/getAllinventoriesMobile",
+    description: "API inventory mobile by brand/outlet",
+  },
+  {
+    originalPath: "/api/v1/dashboard/rangking-payment-method",
+    description: "API ranking penjualan by payment method",
+  },
+  {
+    originalPath: "/api/v1/dashboard/simple-overview",
+    description: "API overview penjualan sederhana",
+  },
+  {
+    originalPath: "/api/v1/dashboard/end-of-day-by-sku",
+    description: "API end-of-day by SKU",
+  },
+  // Customer
+  {
+    originalPath: "/api/v1/customer",
+    description: "Prefix API customer (list/edit/delete)",
+  },
+  // Mobile / soap / RBAC / admin
+  {
+    originalPath: "/api/v1/stateless",
+    description: "Prefix API bill stateless (Midtrans SO / mobile)",
+  },
+  {
+    originalPath: "/api/v1/sinkronisasi",
+    description: "Prefix sync mobile",
+  },
+  {
+    originalPath: "/api/v1/payment/midtrans",
+    description: "Prefix Midtrans (charge / status / webhook)",
+  },
+  {
+    originalPath: "/api/v1/soap",
+    description: "Prefix SOAP NAV (config + execute per outlet)",
+  },
+  {
+    originalPath: "/api/v1/external-product-reference",
+    description: "Prefix sync produk eksternal per outlet",
+  },
+  {
+    originalPath: "/api/v1/stackTraceSku",
+    description: "Prefix stack trace perubahan SKU",
+  },
+  {
+    originalPath: "/api/v1/rbac",
+    description: "Prefix Access Profile IAM (CRUD templates)",
+  },
+  {
+    originalPath: "/api/v1/admin",
+    description: "Prefix API admin (system/email/WA/LDAP config)",
+  },
+  {
+    originalPath: "/api/v1/promo/deletePromo",
+    description: "API hapus promo",
+  },
+  {
+    originalPath: "/api/v1/spg/disable",
+    description: "API nonaktifkan SPG",
+  },
+  {
+    originalPath: "/api/v1/auth/ldap",
+    description: "API login LDAP web",
+  },
+  {
+    originalPath: "/api/v1/auth/ldapMobile",
+    description: "API login LDAP mobile",
   },
 ];
 

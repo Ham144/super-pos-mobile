@@ -37,6 +37,10 @@ const InventoryRefrensiSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    /** Terakhir qty diisi dari NAV (cache list stateless). */
+    navStockSyncedAt: {
+      type: Date,
+    },
     outlet: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Outlet",
@@ -50,6 +54,8 @@ const InventoryRefrensiSchema = new mongoose.Schema(
 
 // SKU unik per outlet (bukan global)
 InventoryRefrensiSchema.index({ sku: 1, outlet: 1 }, { unique: true });
+// List mobile stateless: filter qty > 0 per outlet
+InventoryRefrensiSchema.index({ outlet: 1, quantity: -1, updatedAt: -1 });
 
 const InventoryRefrensi = mongoose.model(
   "InventoryRefrensi",

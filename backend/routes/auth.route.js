@@ -12,6 +12,7 @@ import bcrypt from "bcryptjs";
 import authorize from "../middlewares/authorize.js";
 import { getActiveDirectoryConfig } from "../utils/systemConfig.js";
 import { DEFAULT_BLOCKED_ACCESS_LDAP } from "../constants/accessControl.js";
+import ReusableTemplateRBAC from "../models/ReusableTemplateRBAC.js";
 
 const router = Router();
 
@@ -436,6 +437,7 @@ router.post("/createNewUser", async (req, res) => {
     targetQuantityPenjualan,
     roleName,
     blockedAccess,
+    accessProfileId,
     kodeKasir: customKodeKasir,
     outletId,
   } = req.body;
@@ -449,6 +451,12 @@ router.post("/createNewUser", async (req, res) => {
   }
   if (!roleName) {
     return res.status(400).json({ message: "Role name diperlukan" });
+  }
+  if (String(roleName).trim().toUpperCase() === "SPG") {
+    return res.status(400).json({
+      message:
+        "SPG bukan akun login. Buat data SPG di halaman SPG Reference (/spg_reference).",
+    });
   }
 
   try {
@@ -487,6 +495,7 @@ router.post("/createNewUser", async (req, res) => {
     newUser.kodeKasir = kodeKasir;
     newUser.currentOutlet = outletId;
     newUser.blockedAccess = Array.isArray(blockedAccess) ? blockedAccess : [];
+    newUser.accessProfileId = accessProfileId || null;
 
     // Field opsional
     if (targetHargaPenjualan !== undefined) {
@@ -545,6 +554,7 @@ router.put("/updateUser", async (req, res) => {
     targetQuantityPenjualan,
     roleName,
     blockedAccess,
+    accessProfileId,
     kodeKasir,
     currentOutlet,
   } = req.body;
@@ -555,6 +565,12 @@ router.put("/updateUser", async (req, res) => {
   }
   if (!roleName) {
     return res.status(400).json({ message: "Role name diperlukan" });
+  }
+  if (String(roleName).trim().toUpperCase() === "SPG") {
+    return res.status(400).json({
+      message:
+        "SPG bukan akun login. Kelola SPG di halaman SPG Reference (/spg_reference).",
+    });
   }
 
   try {
@@ -608,6 +624,10 @@ router.put("/updateUser", async (req, res) => {
 
     if (blockedAccess && Array.isArray(blockedAccess)) {
       user.blockedAccess = blockedAccess;
+    }
+
+    if (accessProfileId !== undefined) {
+      user.accessProfileId = accessProfileId || null;
     }
 
     if (currentOutlet !== undefined) {
@@ -711,6 +731,69 @@ router.get("/getUserInfoComplete", async (req, res) => {
     });
   } catch (error) {
     return res.status(400).json({ message: "gagal mendapatkan data" });
+  }
+});
+
+/**
+ * Apply Access Profile (IAM) ke banyak akun sekaligus.
+ * Body: { profileId, userIds: string[] }
+ * Selalu set blockedAccess + roleName dari profil (jika suggestedRoleName ada).
+ */
+router.post("/applyAccessProfile", authorize, async (req, res) => {
+  const { profileId, userIds } = req.body || {};
+
+  if (!profileId) {
+    return res.status(400).json({ message: "profileId wajib" });
+  }
+  if (!Array.isArray(userIds) || !userIds.length) {
+    return res.status(400).json({ message: "Pilih minimal 1 akun (userIds)" });
+  }
+
+  try {
+    const profile = await ReusableTemplateRBAC.findById(profileId).lean();
+    if (!profile) {
+      return res.status(404).json({ message: "Access Profile tidak ditemukan" });
+    }
+
+    const uniqueIds = [...new Set(userIds.map(String).filter(Boolean))];
+    const update = {
+      blockedAccess: Array.isArray(profile.blockedAccess)
+        ? profile.blockedAccess
+        : [],
+      accessProfileId: profile._id,
+    };
+    if (profile.suggestedRoleName) {
+      const suggested = String(profile.suggestedRoleName).toUpperCase();
+      if (suggested === "SPG") {
+        return res.status(400).json({
+          message:
+            "Access Profile ini menyarankan role SPG — SPG bukan akun login. Ubah role saran profil dulu.",
+        });
+      }
+      update.roleName = suggested;
+    }
+
+    const result = await UserRefrensi.updateMany(
+      { _id: { $in: uniqueIds } },
+      { $set: update },
+    );
+
+    return res.json({
+      message: `Access Profile “${profile.name}” diterapkan ke ${result.modifiedCount} akun`,
+      data: {
+        matched: result.matchedCount,
+        modified: result.modifiedCount,
+        profileId: profile._id,
+        profileName: profile.name,
+        blockedCount: update.blockedAccess.length,
+        appliedRole: update.roleName || null,
+      },
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(400).json({
+      message: error.message || "Gagal apply Access Profile",
+    });
   }
 });
 

@@ -187,7 +187,7 @@ export const BillHeader = ({
         </View>
 
         <View
-          className={`px-3 py-2 rounded-lg flex-row items-center border ${
+          className={`px-3 py-2 rounded-lg flex-row items-start border max-w-[55%] ${
             outlet?.mode === MODE_OUTLET.offline
               ? "bg-amber-500/10 border-amber-500/30"
               : outlet?.mode === MODE_OUTLET.stateless
@@ -195,28 +195,35 @@ export const BillHeader = ({
                 : "bg-slate-100 border-slate-200"
           }`}
         >
-          {isOnline ? (
-            <Wifi size={15} color="#10b981" />
-          ) : (
-            <WifiOff size={15} color="#ef4444" />
-          )}
-          <Text
-            numberOfLines={1}
-            ellipsizeMode="tail"
-            className={`text-xs font-semibold ml-1.5 max-w-[100px] ${
-              outlet?.mode === MODE_OUTLET.offline
-                ? "text-amber-600"
-                : outlet?.mode === MODE_OUTLET.stateless
-                  ? "text-purple-600"
-                  : "text-slate-700"
-            }`}
-          >
-            {outlet?.mode === MODE_OUTLET.offline
-              ? "Offline Mode"
-              : outlet?.mode === MODE_OUTLET.stateless
-                ? `Stateless • ${outlet?.namaOutlet || ""}`
-                : outlet?.namaOutlet}
-          </Text>
+          <View className="mt-0.5">
+            {isOnline ? (
+              <Wifi size={15} color="#10b981" />
+            ) : (
+              <WifiOff size={15} color="#ef4444" />
+            )}
+          </View>
+          <View className="ml-1.5 flex-1 min-w-0">
+            {outlet?.mode === MODE_OUTLET.offline ? (
+              <Text className="text-xs font-semibold text-amber-600">
+                Offline Mode
+              </Text>
+            ) : outlet?.mode === MODE_OUTLET.stateless ? (
+              <>
+                <Text className="text-xs font-semibold text-purple-600">
+                  Stateless
+                </Text>
+                {!!outlet?.namaOutlet && (
+                  <Text className="text-xs font-semibold text-purple-600">
+                    {outlet.namaOutlet}
+                  </Text>
+                )}
+              </>
+            ) : (
+              <Text className="text-xs font-semibold text-slate-700">
+                {outlet?.namaOutlet}
+              </Text>
+            )}
+          </View>
         </View>
       </View>
 

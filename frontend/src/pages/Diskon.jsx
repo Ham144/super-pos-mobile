@@ -25,6 +25,8 @@ import {
   X,
 } from "lucide-react";
 import ModalConfirmation from "@/components/ModalConfirmation";
+import ModalOutletOption from "@/components/ModalOutletOption";
+import { getOuletList } from "@/api/outletApi";
 
 const formatDiskonImportError = (data) => {
   if (!data) return "Terjadi kesalahan";
@@ -70,6 +72,19 @@ const Diskon = () => {
     queryFn: (filter) => getAllinventories(filter),
   });
 
+  const { data: outletList } = useQuery({
+    queryKey: ["outlet"],
+    queryFn: () => getOuletList(),
+  });
+
+  const outletLabel = (outletIds) => {
+    if (!Array.isArray(outletIds) || !outletIds.length) return "Semua outlet";
+    const names = (outletList?.data || [])
+      .filter((o) => outletIds.map(String).includes(String(o._id)))
+      .map((o) => o.namaOutlet || o.kodeOutlet);
+    return names.length ? names.join(", ") : `${outletIds.length} outlet`;
+  };
+
   const { mutateAsync: handleUpdateDiskon } = useMutation({
     mutationFn: async (body) => {
       console.log("Update raw data:", body);
@@ -108,6 +123,9 @@ const Diskon = () => {
           ? body.skuTanpaSyarat
           : [],
         quantityTersedia: parseInt(body.quantityTersedia) || 0,
+        authorizedOutlets: Array.isArray(body.authorizedOutlets)
+          ? body.authorizedOutlets
+          : [],
       };
 
       console.log("Update formatted data:", formattedData);
@@ -201,6 +219,9 @@ const Diskon = () => {
           ? body.skuTanpaSyarat
           : [],
         quantityTersedia: parseInt(body.quantityTersedia) || 0,
+        authorizedOutlets: Array.isArray(body.authorizedOutlets)
+          ? body.authorizedOutlets
+          : [],
       };
 
       if (
@@ -502,6 +523,7 @@ const Diskon = () => {
                   Potongan (%)
                 </th>
                 <th className="px-4 py-3 text-center font-medium">Kuota</th>
+                <th className="px-4 py-3 text-left font-medium">Outlet</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200 bg-white">
@@ -593,6 +615,9 @@ const Diskon = () => {
                   </td>
                   <td className="px-4 py-3 text-center font-medium">
                     {item?.quantityTersedia}
+                  </td>
+                  <td className="px-4 py-3 text-sm text-gray-600 max-w-[10rem] truncate">
+                    {outletLabel(item?.authorizedOutlets)}
                   </td>
                 </tr>
               ))}
@@ -934,6 +959,31 @@ const Diskon = () => {
                   )}
                 </div>
 
+                <div className="flex flex-col">
+                  <label className="text-sm font-medium text-gray-700 mb-1">
+                    Outlet berwenang
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline w-full justify-between"
+                    onClick={() =>
+                      document.getElementById("pickmultioutlet")?.showModal()
+                    }
+                  >
+                    <span className="truncate text-left">
+                      {outletLabel(
+                        iseditingDiskon
+                          ? selectedDiskon?.authorizedOutlets
+                          : diskonBaru?.authorizedOutlets,
+                      )}
+                    </span>
+                    <span className="text-xs opacity-70">Ubah</span>
+                  </button>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Kosong = semua outlet
+                  </p>
+                </div>
+
                 {/* SKU Tanpa Syarat */}
                 <div className="flex flex-col">
                   <label className="text-sm font-medium text-gray-700 mb-1">
@@ -1117,6 +1167,27 @@ const Diskon = () => {
         onCancel={() => {}}
         onConfirm={() => handleDeleteDiskon(selectedDiskon._id)}
         key={"deleteDiskon"}
+      />
+      <ModalOutletOption
+        title="Pilih outlet untuk diskon"
+        authorizedOutlets={
+          selectedDiskon?.authorizedOutlets ||
+          diskonBaru?.authorizedOutlets ||
+          []
+        }
+        onSubmit={(selectedOutletIds) => {
+          if (iseditingDiskon) {
+            setselectedDiskon((prev) => ({
+              ...prev,
+              authorizedOutlets: selectedOutletIds,
+            }));
+          } else {
+            setDiskonBaru((prev) => ({
+              ...(prev || {}),
+              authorizedOutlets: selectedOutletIds,
+            }));
+          }
+        }}
       />
 
       {isOpen && (

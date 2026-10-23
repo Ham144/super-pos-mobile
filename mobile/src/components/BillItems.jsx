@@ -157,7 +157,7 @@ export const BillItems = memo(({ onEditItem, onRemoveItem }) => {
     ),
     [handleRemoveItem, handleEditItem, isPaid, canEdit, canRemove],
   );
-
+  
   if (!currentBill?.length) {
     return (
       <View style={styles.emptyWrap}>

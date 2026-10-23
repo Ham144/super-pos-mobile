@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import GeneratedVoucherList from "@/components/GeneratedVoucherList";
+import ModalOutletOption from "@/components/ModalOutletOption";
+import { getOuletList } from "@/api/outletApi";
 import QRCode from "react-qr-code";
 
 const Voucher = () => {
@@ -82,6 +84,19 @@ const Voucher = () => {
     queryFn: getAllVouchers,
     queryKey: ["voucher"],
   });
+
+  const { data: outletList } = useQuery({
+    queryKey: ["outlet"],
+    queryFn: () => getOuletList(),
+  });
+
+  const outletLabel = (outletIds) => {
+    if (!Array.isArray(outletIds) || !outletIds.length) return "Semua outlet";
+    const names = (outletList?.data || [])
+      .filter((o) => outletIds.map(String).includes(String(o._id)))
+      .map((o) => o.namaOutlet || o.kodeOutlet);
+    return names.length ? names.join(", ") : `${outletIds.length} outlet`;
+  };
 
   const { mutateAsync: handleUpdateVoucher } = useMutation({
     mutationFn: (body) => updateVoucherLogic(body),
@@ -243,60 +258,76 @@ const Voucher = () => {
   const [currentTab, setCurrentTab] = useState("voucherRefrence"); //generatedVoucher
 
   return (
-    <div className="flex flex-col">
-      {/* Tab Navigation */}
-      <div className="tabs tabs-boxed bg-blue-100 rounded-lg p-1 shadow-md">
-        {/* Tombol Daftar Voucher */}
-        <button
-          className={`tab tab-lg flex-grow text-blue-800 font-semibold transition-all duration-300 ease-in-out
-      ${
-        currentTab === "voucherRefrence"
-          ? "tab-active bg-blue-600 text-white shadow-lg"
-          : "hover:bg-blue-200"
-      }
-    `}
-          onClick={() => setCurrentTab("voucherRefrence")}
-        >
-          Daftar Voucher
-        </button>
-
-        {/* Tombol Generated Voucher */}
-        <button
-          className={`tab tab-lg flex-grow text-blue-800 font-semibold transition-all duration-300 ease-in-out
-      ${
-        currentTab === "generatedVoucher"
-          ? "tab-active bg-blue-600 text-white shadow-lg"
-          : "hover:bg-blue-200"
-      }
-    `}
-          onClick={() => setCurrentTab("generatedVoucher")}
-        >
-          Generated Voucher
-        </button>
+    <div className="flex flex-col gap-2 p-2 md:p-3 min-h-[calc(100vh-4rem)]">
+      {/* Tab + penjelasan mekanisme */}
+      <div className="rounded-xl border border-blue-100 bg-white shadow-sm overflow-hidden shrink-0">
+        <div className="flex">
+          <button
+            type="button"
+            className={`flex-1 px-3 py-2.5 text-sm font-semibold transition-colors ${
+              currentTab === "voucherRefrence"
+                ? "bg-blue-600 text-white"
+                : "bg-blue-50 text-blue-900 hover:bg-blue-100"
+            }`}
+            onClick={() => setCurrentTab("voucherRefrence")}
+          >
+            1. Aturan Voucher
+          </button>
+          <button
+            type="button"
+            className={`flex-1 px-3 py-2.5 text-sm font-semibold transition-colors ${
+              currentTab === "generatedVoucher"
+                ? "bg-blue-600 text-white"
+                : "bg-blue-50 text-blue-900 hover:bg-blue-100"
+            }`}
+            onClick={() => setCurrentTab("generatedVoucher")}
+          >
+            2. Kode Terbit (Generated)
+          </button>
+        </div>
+        <p className="text-xs text-gray-600 px-3 py-2 bg-amber-50 border-t border-amber-100">
+          {currentTab === "voucherRefrence" ? (
+            <>
+              <span className="font-semibold text-amber-900">Aturan</span> =
+              syarat & potongan (SKU, kuota, tanggal). Belum bisa di-scan —
+              dipakai untuk menerbitkan kode di tab 2 / QR publik.
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-amber-900">Kode terbit</span> =
+              kode privat per customer (bisa dibatasi{" "}
+              <code className="bg-white px-1 rounded">outletList</code>). Ini
+              yang di-redeem di kasir.
+            </>
+          )}
+        </p>
       </div>
 
-      {/* Tab Content Container */}
-      <div className="bg-white rounded-lg p-4 shadow-sm min-h-[80vh]">
-        {/* Conditional Tab Content */}
+      {/* Tab Content */}
+      <div className="bg-white rounded-xl border border-blue-100 shadow-sm flex-1 min-h-0 flex flex-col overflow-hidden">
         {currentTab === "voucherRefrence" ? (
-          <div id="voucherRefrenceContent">
-            {/* Konten tab Daftar Voucher akan ditampilkan di sini */}
-            <div className="h-screen">
-              <div className="flex w-full gap-x-4 min-h-[95vh] max-h-[95vh] overflow-y-hidden">
-                {/* Layout Kiri (Tabel Voucher) */}
-                <div className="transition-all justify-between duration-300 overflow-y-auto w-full bg-white p-4">
-                  <div className="flex self-end   mb-4 justify-between">
-                    <h2 className="md:text-xl font-bold">Daftar Voucher</h2>
-                    <div className="flex gap-x-3 itemc">
+          <div id="voucherRefrenceContent" className="flex-1 min-h-0 flex flex-col">
+            <div className="flex w-full gap-x-4 flex-1 min-h-0 overflow-hidden">
+                <div className="transition-all overflow-y-auto w-full bg-white p-3">
+                  <div className="flex self-end mb-3 justify-between items-center gap-2">
+                    <div>
+                      <h2 className="text-base md:text-lg font-bold text-blue-950">
+                        Aturan Voucher
+                      </h2>
+                      <p className="text-xs text-gray-500">
+                        Template logika — bukan kode redeem
+                      </p>
+                    </div>
+                    <div className="flex gap-x-2 items-center">
                       <button
-                        className="btn max-md:text-sm"
+                        className="btn btn-sm btn-primary"
                         onClick={handleNewVoucher}
                       >
-                        Buat Aturan Voucher Baru
+                        Buat Aturan Baru
                       </button>
-                      <button className="bg-primary text-white px-4 py-2 rounded">
-                        total : {voucherList?.data?.length || "0"}
-                      </button>
+                      <span className="badge badge-ghost">
+                        {voucherList?.data?.length || 0}
+                      </span>
                     </div>
                   </div>
 
@@ -340,6 +371,9 @@ const Voucher = () => {
                             </th>
                             <th className="px-4 py-3 text-center font-medium">
                               Terpakai
+                            </th>
+                            <th className="px-4 py-3 text-left font-medium">
+                              Outlet
                             </th>
                           </tr>
                         </thead>
@@ -420,6 +454,9 @@ const Voucher = () => {
                               </td>
                               <td className="px-4 py-3 text-center font-medium">
                                 {voucher.terjadi}
+                              </td>
+                              <td className="px-4 py-3 text-sm text-gray-600 max-w-[10rem] truncate">
+                                {outletLabel(voucher.authorizedOutlets)}
                               </td>
                             </tr>
                           ))}
@@ -708,6 +745,33 @@ const Voucher = () => {
                                   }));
                             }}
                           />
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Outlet berwenang
+                          </label>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline w-full justify-between"
+                            onClick={() =>
+                              document
+                                .getElementById("pickmultioutlet")
+                                ?.showModal()
+                            }
+                          >
+                            <span className="truncate text-left">
+                              {outletLabel(
+                                selectedVoucher
+                                  ? selectedVoucher?.authorizedOutlets
+                                  : newVoucher?.authorizedOutlets,
+                              )}
+                            </span>
+                            <span className="text-xs opacity-70">Ubah</span>
+                          </button>
+                          <p className="text-xs text-gray-500 mt-1">
+                            Kosong = berlaku di semua outlet (sama promo/diskon)
+                          </p>
                         </div>
 
                         <div>
@@ -1164,16 +1228,38 @@ const Voucher = () => {
                   </div>
                 </div>
               </dialog>
-            </div>
           </div>
         ) : (
-          <div id="generatedVoucherContent">
+          <div
+            id="generatedVoucherContent"
+            className="flex-1 min-h-0 overflow-y-auto p-3"
+          >
             <GeneratedVoucherList />
           </div>
         )}
       </div>
 
-      {/* Modals and other UI elements will be added here */}
+      <ModalOutletOption
+        title="Pilih outlet untuk aturan voucher"
+        authorizedOutlets={
+          selectedVoucher?.authorizedOutlets ||
+          newVoucher?.authorizedOutlets ||
+          []
+        }
+        onSubmit={(selectedOutletIds) => {
+          if (selectedVoucher) {
+            setSelectedVoucher((prev) => ({
+              ...prev,
+              authorizedOutlets: selectedOutletIds,
+            }));
+          } else {
+            setNewVoucher((prev) => ({
+              ...(prev || {}),
+              authorizedOutlets: selectedOutletIds,
+            }));
+          }
+        }}
+      />
     </div>
   );
 };

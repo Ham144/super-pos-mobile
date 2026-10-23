@@ -5,7 +5,13 @@ const purcahseOrderSchema = new mongoose.Schema(
     Erp: {
       type: String,
       required: true,
-      unique: true,
+    },
+    /** Multi-tenant: PO milik outlet (wajib untuk list/filter). Legacy null = global lama. */
+    outlet: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Outlet",
+      index: true,
+      default: null,
     },
     plat: String,
     dipenuhiOleh: String, //User.username aja
@@ -34,6 +40,9 @@ const purcahseOrderSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// Unik per outlet (bukan global Erp)
+purcahseOrderSchema.index({ Erp: 1, outlet: 1 }, { unique: true });
 
 const purchaseOrder = mongoose.model("PurchaseOrder", purcahseOrderSchema);
 export default purchaseOrder;

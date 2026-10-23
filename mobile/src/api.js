@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl, getMobileAuthHeaders } from "./constant";
 import { createMidtransPayment, getMidtransPaymentStatus, initializePaymentMethod, getPaymentMethodRanking, bayarStateless } from "./api/payment.api.js";
 import { voidBillStateless, editLinesStateless, cetakBillStateless, getAllBill } from "./api/billing.api.js";
-import { printTest, printCetakBillCustomer, printCetakKwitansi, printCetakHelper, printSettlement, printCetakEOD, getPrinterConfigs } from "./api/printer.api.js";
+import { printTest, printCetakBillCustomer, printCetakKwitansi, printCetakHelper, printSettlement, printCetakEOD, getPrinterConfigs, isPrintBillEnabled, setPrintBillEnabled, isPrintKwitansiEnabled, setPrintKwitansiEnabled } from "./api/printer.api.js";
 import { login, loginLdap, getUserInfo } from "./api/user.api.js";
 import { getAllInventoriesOnlineInitial, searchInventoriesOffline } from "./api/product.api.js";
 import { getAllPromo, getAllPromoByProduct } from "./api/promo.api.js";
@@ -176,6 +176,6 @@ export const endOfDayBySku = async (params) => {
 };
 
 
-export { createMidtransPayment, getMidtransPaymentStatus, initializePaymentMethod, getPaymentMethodRanking, bayarStateless, voidBillStateless, editLinesStateless, cetakBillStateless, getAllBill, printTest, printCetakBillCustomer, printCetakKwitansi, printCetakHelper, printSettlement, printCetakEOD, getPrinterConfigs, login, loginLdap, getUserInfo, getAllInventoriesOnlineInitial, getAllPromo, getAllPromoByProduct, searchInventoriesOffline, getAllCustomer, deleteCustomer, getCustomerList };
+export { createMidtransPayment, getMidtransPaymentStatus, initializePaymentMethod, getPaymentMethodRanking, bayarStateless, voidBillStateless, editLinesStateless, cetakBillStateless, getAllBill, printTest, printCetakBillCustomer, printCetakKwitansi, printCetakHelper, printSettlement, printCetakEOD, getPrinterConfigs, isPrintBillEnabled, setPrintBillEnabled, isPrintKwitansiEnabled, setPrintKwitansiEnabled, login, loginLdap, getUserInfo, getAllInventoriesOnlineInitial, getAllPromo, getAllPromoByProduct, searchInventoriesOffline, getAllCustomer, deleteCustomer, getCustomerList };
 
  

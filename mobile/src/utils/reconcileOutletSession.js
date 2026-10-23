@@ -173,8 +173,8 @@ export const applyServerSession = async (payload) => {
       ? { ...serverOutlet }
       : { _id: serverOutlet };
 
-  // Offline butuh dump katalog lokal. Stateless → offline (mode saja) juga harus reset.
-  if (outletChanged || (modeChanged && mode === "offline")) {
+  // Ganti outlet / mode → selalu flush cache terikat outlet (termasuk dump inventori).
+  if (outletChanged || modeChanged) {
     await resetOutletScopedLocalData();
   } else if (mode === "stateless") {
     // Stateless: jangan biarkan dump inventori offline tersisa di device

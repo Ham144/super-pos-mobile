@@ -21,7 +21,6 @@ import PurchaseOrderReceive from "./pages/PurchaseOrderReceive.jsx";
 import PurchaseOrdersCreate from "./pages/PurchaseOrderCreate.jsx";
 import LevelWrapper from "./components/LevelWrapper";
 import BrandList from "./pages/BrandList";
-import ReportList from "./pages/ReportList";
 import PaymentMethod from "./pages/PaymentMethod";
 import Printer from "./pages/Printer";
 import Invoices from "./pages/Invoices";
@@ -78,7 +77,6 @@ const router = createBrowserRouter(
         <Route path="/sales_report" element={<SaleReport />} />
         <Route path="/invoices" element={<Invoices />} />
         <Route path="/stack_trace" element={<StackTraceSkuPage />} />
-        <Route path="/report_list" element={<ReportList />} />
 
         <Route path="/email_config" element={<EmailConfig />} />
         <Route path="/whatsapp_config" element={<WhatsAppConfig />} />

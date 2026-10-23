@@ -297,10 +297,10 @@ const Outlet = () => {
       <div className="flex flex-col space-y-4  mx-auto ">
         {/* Header Actions */}
         {/* Header */}
-        <div className="w-full bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 mb-6">
-          <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-6">
+        <div className="w-full bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 mb-6 ">
+          <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-6 ">
             {/* Left: Title & Action */}
-            <div className="flex items-center justify-between xl:justify-start gap-4 flex-wrap">
+            <div className="flex items-center justify-between xl:justify-start gap-4 flex-wrap ">
               <div className="flex items-center gap-3.5">
                 <div>
                   <h1 className="text-xl md:text-2xl font-bold text-slate-800 tracking-tight">
@@ -443,7 +443,7 @@ const Outlet = () => {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-blue-100">
+              <tbody className="divide-y divide-blue-100 overscroll-contain">
                 {outletList?.data?.map((outlet) => (
                   <tr
                     key={outlet._id}

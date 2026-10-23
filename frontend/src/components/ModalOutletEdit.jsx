@@ -24,11 +24,11 @@ import {
   Users,
   X,
 } from "lucide-react";
-import toast from "react-hot-toast";
+import toast, { Toaster } from "react-hot-toast";
 import { getAdConfig, saveAdConfig } from "@/api/adminApi";
 import { getSoapConfigByOutlet, saveSoapConfigByOutlet } from "@/api/soapApi";
 import {
-  deleteExternalProductConfigByOutlet,
+  clearOutletInventory,
   getExternalProductConfigByOutlet,
   syncExternalProductByOutlet,
 } from "@/api/externalProductReferenceApi";
@@ -55,8 +55,6 @@ const EMPTY_AD = {
 
 const EMPTY_EXTERNAL_PRODUCT = {
   url: "",
-  searchKey: "",
-  pageLimit: 1000,
   x_api_key: "",
   hasApiKey: false,
   lastSyncedAt: null,
@@ -74,6 +72,21 @@ const TABS = [
   { id: "tim", label: "Tim & Brand" },
   { id: "integrasi", label: "Integrasi" },
 ];
+
+/** Pertahankan organization=…; buang hanya paging/searchKey dari URL tersimpan. */
+const sanitizeSourceUrlKeepOrg = (rawUrl) => {
+  const value = (rawUrl || "").trim();
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    ["searchKey", "skip", "limit", "page"].forEach((key) => {
+      parsed.searchParams.delete(key);
+    });
+    return parsed.toString();
+  } catch {
+    return value;
+  }
+};
 
 export default function ModalOutletEdit({
   outlet,
@@ -103,8 +116,7 @@ export default function ModalOutletEdit({
     EMPTY_EXTERNAL_PRODUCT,
   );
   const [isSeedingCatalog, setIsSeedingCatalog] = useState(false);
-  const [isDeletingExternalProduct, setIsDeletingExternalProduct] =
-    useState(false);
+  const [isClearingInventory, setIsClearingInventory] = useState(false);
 
   useEffect(() => {
     setActiveTab("umum");
@@ -210,18 +222,7 @@ export default function ModalOutletEdit({
           return;
         }
         setExternalProductForm({
-          url: (() => {
-            const raw = data.url || "";
-            try {
-              const parsed = new URL(raw);
-              parsed.search = "";
-              return parsed.toString();
-            } catch {
-              return raw.split("?")[0];
-            }
-          })(),
-          searchKey: data.searchKey || "",
-          pageLimit: data.pageLimit || 1000,
+          url: sanitizeSourceUrlKeepOrg(data.url || ""),
           x_api_key: "",
           hasApiKey: Boolean(data.hasApiKey),
           lastSyncedAt: data.lastSyncedAt || null,
@@ -237,18 +238,6 @@ export default function ModalOutletEdit({
 
   if (!outlet) return null;
 
-  const stripUrlQuery = (rawUrl) => {
-    const value = (rawUrl || "").trim();
-    if (!value) return "";
-    try {
-      const parsed = new URL(value);
-      parsed.search = "";
-      return parsed.toString();
-    } catch {
-      return value.split("?")[0];
-    }
-  };
-
   const hasSeededCatalog = Boolean(externalProductForm.lastSyncedAt);
 
   const handleSeedOrRenewCatalog = async () => {
@@ -256,18 +245,16 @@ export default function ModalOutletEdit({
       toast.error("Simpan outlet dulu sebelum inisialisasi katalog");
       return;
     }
-    const cleanUrl = stripUrlQuery(externalProductForm.url);
+    const cleanUrl = sanitizeSourceUrlKeepOrg(externalProductForm.url);
     if (!cleanUrl) {
-      toast.error("URL sumber referensi produk wajib diisi");
+      toast.error("URL sumber wajib diisi (sertakan organization=…)");
       return;
     }
-
     setIsSeedingCatalog(true);
     try {
       const res = await syncExternalProductByOutlet(outlet._id, {
         url: cleanUrl,
-        searchKey: externalProductForm.searchKey?.trim() || "",
-        pageLimit: Number(externalProductForm.pageLimit) || 1000,
+        searchKey: "",
         ...(externalProductForm.x_api_key
           ? { x_api_key: externalProductForm.x_api_key }
           : {}),
@@ -288,10 +275,7 @@ export default function ModalOutletEdit({
       }));
 
       toast.success(
-        `Katalog → InventoryRefrensi · fetch: ${summary?.totalFetched ?? 0}, baru: ${summary?.created || 0}, update: ${summary?.updated || 0}, skip: ${summary?.skipped || 0}` +
-          (summary?.searchKeyUsed
-            ? ` · filter: "${summary.searchKeyUsed}"`
-            : " · full catalog"),
+        `Katalog · fetch: ${summary?.totalFetched ?? 0}, baru: ${summary?.created || 0}, update: ${summary?.updated || 0}`,
       );
     } catch (err) {
       toast.error(
@@ -304,31 +288,36 @@ export default function ModalOutletEdit({
     }
   };
 
-  const handleDeleteExternalProductConfig = async () => {
+  const handleClearOutletInventory = async () => {
     if (!outlet._id) return;
     if (
       !window.confirm(
-        "Hapus konfigurasi sumber referensi produk? Data InventoryRefrensi tidak ikut dihapus.",
+        "Kosongkan SEMUA InventoryRefrensi outlet ini?\nConfig sumber URL tidak dihapus. Aksi ini tidak bisa di-undo.",
       )
     ) {
       return;
     }
 
-    setIsDeletingExternalProduct(true);
+    setIsClearingInventory(true);
     try {
-      const res = await deleteExternalProductConfigByOutlet(outlet._id);
-      setExternalProductForm({
-        ...EMPTY_EXTERNAL_PRODUCT,
-      });
-      toast.success(res?.message || "Konfigurasi sumber referensi dihapus");
+      const res = await clearOutletInventory(outlet._id);
+      setExternalProductForm((prev) => ({
+        ...prev,
+        lastSyncedAt: null,
+        lastSyncSummary: null,
+      }));
+      toast.success(
+        res?.message ||
+          `Inventory dikosongkan (${res?.data?.deletedCount ?? 0} item)`,
+      );
     } catch (err) {
       toast.error(
         err?.response?.data?.message ||
           err.message ||
-          "Gagal menghapus konfigurasi",
+          "Gagal mengosongkan inventory outlet",
       );
     } finally {
-      setIsDeletingExternalProduct(false);
+      setIsClearingInventory(false);
     }
   };
 
@@ -455,6 +444,7 @@ export default function ModalOutletEdit({
 
   return (
     <dialog id="modalOutletEdit" className="modal modal-bottom sm:modal-middle">
+      <Toaster />
       <div className="modal-box flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-slate-50 p-0 shadow-2xl sm:w-11/12 sm:!max-w-4xl sm:rounded-3xl">
         <div className="relative shrink-0 overflow-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-blue-700 px-6 py-5 text-white">
           <div className="absolute -right-12 -top-16 h-40 w-40 rounded-full bg-cyan-400/15 blur-2xl" />
@@ -704,24 +694,24 @@ export default function ModalOutletEdit({
                         Referensi Produk Awal
                       </h4>
                       <p className="text-xs text-amber-900/80 mt-1">
-                        Dipakai sekali saat outlet baru, atau saat Anda minta
-                        perbarui katalog. Hasilnya disimpan ke InventoryRefrensi
-                        (app tetap standalone setelah itu). Kosongkan searchKey
-                        untuk katalog penuh; isi hanya jika ingin filter
-                        (contoh: QRH092). Jangan pakai kodeOutlet.
+                        Contoh:{" "}
+                        <code className="bg-white/80 px-1 rounded text-[10px]">
+                          …/product/list?organization=ril
+                        </code>
+                        . Pastikan org + x-api-key cocok (org salah = 0 produk).
                       </p>
                     </div>
                     {hasSeededCatalog && (
                       <span className="badge badge-success badge-outline shrink-0">
-                        Sudah diinisialisasi
+                        Sudah sync
                       </span>
                     )}
                   </div>
 
                   <input
                     type="url"
-                    placeholder="URL API sumber produk (tanpa ?searchKey=...)"
-                    className="input input-bordered w-full bg-white"
+                    placeholder="https://…/products?organization=ril"
+                    className="input input-bordered w-full bg-white font-mono text-sm"
                     value={externalProductForm.url}
                     onChange={(e) =>
                       setExternalProductForm((p) => ({
@@ -730,19 +720,6 @@ export default function ModalOutletEdit({
                       }))
                     }
                   />
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="Page limit"
-                      className="input input-bordered bg-white w-full"
-                      value={externalProductForm.pageLimit}
-                      onChange={(e) =>
-                        setExternalProductForm((p) => ({
-                          ...p,
-                          pageLimit: Number(e.target.value) || 1000,
-                        }))
-                      }
-                    />
                   <input
                     type="password"
                     placeholder={
@@ -761,23 +738,14 @@ export default function ModalOutletEdit({
                   />
 
                   {hasSeededCatalog && (
-                    <div className="rounded-lg bg-white/80 border border-amber-100 px-3 py-2 text-xs text-gray-700 space-y-1">
-                      <p>
-                        Terakhir diperbarui:{" "}
-                        {new Date(
-                          externalProductForm.lastSyncedAt,
-                        ).toLocaleString("id-ID")}
-                      </p>
-                      {externalProductForm.lastSyncSummary && (
-                        <p>
-                          Baru:{" "}
-                          {externalProductForm.lastSyncSummary.created || 0} ·
-                          Update:{" "}
-                          {externalProductForm.lastSyncSummary.updated || 0} ·
-                          Skip:{" "}
-                          {externalProductForm.lastSyncSummary.skipped || 0}
-                        </p>
-                      )}
+                    <div className="rounded-lg bg-white/80 border border-amber-100 px-3 py-2 text-xs text-gray-700">
+                      Terakhir:{" "}
+                      {new Date(
+                        externalProductForm.lastSyncedAt,
+                      ).toLocaleString("id-ID")}
+                      {externalProductForm.lastSyncSummary
+                        ? ` · baru ${externalProductForm.lastSyncSummary.created || 0} / update ${externalProductForm.lastSyncSummary.updated || 0}`
+                        : ""}
                     </div>
                   )}
 
@@ -785,39 +753,34 @@ export default function ModalOutletEdit({
                     <button
                       type="button"
                       className="btn btn-warning flex-1"
-                      disabled={isSeedingCatalog}
+                      disabled={isSeedingCatalog || isClearingInventory}
                       onClick={handleSeedOrRenewCatalog}
                     >
                       {isSeedingCatalog ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin" />
-                          Menulis ke InventoryRefrensi...
-                        </>
-                      ) : hasSeededCatalog ? (
-                        <>
-                          <RefreshCw className="w-4 h-4" />
-                          Perbarui Referensi Produk
+                          Sync…
                         </>
                       ) : (
                         <>
                           <Rocket className="w-4 h-4" />
-                          Inisialisasi Katalog
+                          Sync katalog
                         </>
                       )}
                     </button>
-                    {(externalProductForm.url ||
-                      externalProductForm.hasApiKey ||
-                      hasSeededCatalog) && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-outline text-error"
-                        disabled={isDeletingExternalProduct}
-                        onClick={handleDeleteExternalProductConfig}
-                      >
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-error"
+                      disabled={isClearingInventory || isSeedingCatalog}
+                      onClick={handleClearOutletInventory}
+                    >
+                      {isClearingInventory ? (
+                        <LoaderCircle className="w-4 h-4 animate-spin" />
+                      ) : (
                         <Trash2 className="w-4 h-4" />
-                        Hapus sumber
-                      </button>
-                    )}
+                      )}
+                      Kosongkan produk
+                    </button>
                   </div>
                 </section>
 

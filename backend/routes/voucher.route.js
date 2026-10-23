@@ -7,7 +7,21 @@ const router = Router();
 
 router.get("/getAllVouchers", async (req, res) => {
   try {
-    const data = await DaftarVoucher.find({});
+    const outletId =
+      req.query?.outletId ||
+      req.userDB?.currentOutlet ||
+      req.user?.currentOutlet ||
+      null;
+    const filter = outletId
+      ? {
+          $or: [
+            { authorizedOutlets: { $exists: false } },
+            { authorizedOutlets: { $size: 0 } },
+            { authorizedOutlets: outletId },
+          ],
+        }
+      : {};
+    const data = await DaftarVoucher.find(filter);
     return res.json({ message: "berhasil mendapatkan data voucher", data });
   } catch (error) {
     return res
@@ -27,6 +41,7 @@ router.post("/addVoucherLogic", async (req, res) => {
     berlakuHingga,
     skuList,
     quantityTersedia,
+    authorizedOutlets,
   } = req.body;
 
   if (
@@ -69,6 +84,9 @@ router.post("/addVoucherLogic", async (req, res) => {
       terjadi: 0,
       skuList: Array.from(skuListSet),
       publicVoucherCode: publicVoucherCodeRandom,
+      authorizedOutlets: Array.isArray(authorizedOutlets)
+        ? authorizedOutlets.filter(Boolean)
+        : [],
     });
     return res.json({
       message: "Berhasil menambahkan refrensi voucher baru",
@@ -97,6 +115,7 @@ router.put("/editVoucherLogic", async (req, res) => {
     quantityTersedia,
     judulVoucher,
     skuList,
+    authorizedOutlets,
   } = req.body;
 
   if (!_id) {
@@ -129,21 +148,21 @@ router.put("/editVoucherLogic", async (req, res) => {
   });
 
   try {
-    await DaftarVoucher.findByIdAndUpdate(
-      _id,
-      {
-        judulVoucher,
-        potongan,
-        tipeSyarat,
-        minimalPembelianQuantity,
-        minimalPembelianTotalRp,
-        berlakuDari: berlakuDari ? new Date(berlakuDari) : new Date(),
-        berlakuHingga: new Date(berlakuHingga),
-        quantityTersedia,
-        skuList: Array.from(skuListSet),
-      },
-      { new: true }
-    );
+    const update = {
+      judulVoucher,
+      potongan,
+      tipeSyarat,
+      minimalPembelianQuantity,
+      minimalPembelianTotalRp,
+      berlakuDari: berlakuDari ? new Date(berlakuDari) : new Date(),
+      berlakuHingga: new Date(berlakuHingga),
+      quantityTersedia,
+      skuList: Array.from(skuListSet),
+    };
+    if (Array.isArray(authorizedOutlets)) {
+      update.authorizedOutlets = authorizedOutlets.filter(Boolean);
+    }
+    await DaftarVoucher.findByIdAndUpdate(_id, update, { new: true });
     return res.json({ message: "Berhasil update voucher" });
   } catch (error) {
     return res.status(400).json({ message: "gagal mengupdate voucher", error });

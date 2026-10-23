@@ -32,3 +32,13 @@ export const syncExternalProductByOutlet = async (outletId, body = {}) => {
   );
   return response.data;
 };
+
+/** Kosongkan InventoryRefrensi untuk outlet (tidak hapus config sumber). */
+export const clearOutletInventory = async (outletId) => {
+  const response = await axios.post(
+    `${base}/outlet/${outletId}/clear-inventory`,
+    {},
+    { withCredentials: true },
+  );
+  return response.data;
+};

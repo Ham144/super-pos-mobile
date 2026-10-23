@@ -27,6 +27,13 @@ const daftartDiskonSchema = new mongoose.Schema({
   skuTanpaSyarat: { //barang yang terhubung
     type: [String],
   },
+  /** Kosong = semua outlet. Isi = hanya outlet tersebut (parity promo). */
+  authorizedOutlets: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Outlet",
+    },
+  ],
   quantityTersedia: {
     type: Number,
     default: 0

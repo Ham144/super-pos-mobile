@@ -850,6 +850,11 @@ router.post("/sync-offline-mode", authenticate, async (req, res) => {
             { authorizedOutlets: { $exists: false } }, // jaga-jaga kalau field-nya null/tidak ada
           ],
         });
+        const outletScopeOr = [
+          { authorizedOutlets: { $size: 0 } },
+          { authorizedOutlets: { $in: [myOutletInDB?._id] } },
+          { authorizedOutlets: { $exists: false } },
+        ];
         const newDiskonData = await DaftartDiskon.find({
           berlakuDari: {
             $lte: new Date(),
@@ -857,6 +862,7 @@ router.post("/sync-offline-mode", authenticate, async (req, res) => {
           berlakuHingga: {
             $gte: new Date(),
           },
+          $or: outletScopeOr,
         });
         const newVoucherData = await DaftarVoucher.find({
           berlakuDari: {
@@ -865,6 +871,7 @@ router.post("/sync-offline-mode", authenticate, async (req, res) => {
           berlakuHingga: {
             $gte: new Date(),
           },
+          $or: outletScopeOr,
         });
         //filter yang berubah dan yang isDisabled false aj untuk mengurangi response size
         if (!deviceLastSyncTime || isNaN(deviceLastSyncTime)) {

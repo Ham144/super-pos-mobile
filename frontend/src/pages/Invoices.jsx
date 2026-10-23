@@ -152,7 +152,8 @@ const Invoices = () => {
   // State untuk expandable rows
   const [expandedRows, setExpandedRows] = useState({});
   const [selectedInvoice, setSelectedInvoice] = useState(null);
-  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  // Default tertutup agar tabel langsung terlihat di viewport
+  const [filterOpen, setFilterOpen] = useState(false);
 
   // Format status untuk API
   const getStatusForApi = () => {
@@ -874,79 +875,101 @@ const Invoices = () => {
 
   const renderFilterFields = () => (
     <>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-gray-700 flex items-center gap-1">
-            <Calendar className="w-4 h-4 text-blue-950" />
-            Tanggal Mulai
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 mb-3">
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-600 flex items-center gap-1">
+            <Calendar className="w-3.5 h-3.5 text-blue-950" />
+            Mulai
           </label>
-          <div className="relative">
-            <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-400" />
-            <input
-              type="date"
-              className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-200 focus:border-blue-950 transition-all duration-200"
-              value={dateRange.startDate}
-              onChange={(e) =>
-                setDateRange({ ...dateRange, startDate: e.target.value })
-              }
-            />
-          </div>
+          <input
+            type="date"
+            className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded-lg focus:ring-1 focus:ring-blue-200 focus:border-blue-950"
+            value={dateRange.startDate}
+            onChange={(e) =>
+              setDateRange({ ...dateRange, startDate: e.target.value })
+            }
+          />
         </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-gray-700 flex items-center gap-1">
-            <Calendar className="w-4 h-4 text-blue-950" />
-            Tanggal Akhir
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-600 flex items-center gap-1">
+            <Calendar className="w-3.5 h-3.5 text-blue-950" />
+            Akhir
           </label>
-          <div className="relative">
-            <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-400" />
-            <input
-              type="date"
-              className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-200 focus:border-blue-950 transition-all duration-200"
-              value={dateRange.endDate}
-              onChange={(e) =>
-                setDateRange({ ...dateRange, endDate: e.target.value })
-              }
-            />
-          </div>
+          <input
+            type="date"
+            className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded-lg focus:ring-1 focus:ring-blue-200 focus:border-blue-950"
+            value={dateRange.endDate}
+            onChange={(e) =>
+              setDateRange({ ...dateRange, endDate: e.target.value })
+            }
+          />
         </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-gray-700 flex items-center gap-1">
-            <Building2 className="w-4 h-4 text-blue-950" />
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-600 flex items-center gap-1">
+            <Building2 className="w-3.5 h-3.5 text-blue-950" />
             Outlet
           </label>
-          <div className="relative">
-            <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-400" />
-            <select
-              className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-200 focus:border-blue-950 transition-all duration-200 appearance-none bg-white"
-              value={outlet}
-              onChange={(e) => setOutlet(e.target.value)}
-            >
-              {outletData?.data?.map((outletItem) => (
-                <option
-                  key={outletItem?.kodeOutlet}
-                  value={outletItem.kodeOutlet}
-                  className={
-                    outletItem.kodeOutlet === myOutlet?.data?.kodeOutlet
-                      ? "font-bold bg-blue-50"
-                      : ""
-                  }
-                >
-                  {outletItem.namaOutlet} | {outletItem.kodeOutlet}
-                  {outletItem.kodeOutlet === myOutlet?.data?.kodeOutlet
-                    ? " (Outlet Saya)"
-                    : ""}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded-lg focus:ring-1 focus:ring-blue-200 focus:border-blue-950 appearance-none bg-white"
+            value={outlet}
+            onChange={(e) => setOutlet(e.target.value)}
+          >
+            {outletData?.data?.map((outletItem) => (
+              <option
+                key={outletItem?.kodeOutlet}
+                value={outletItem.kodeOutlet}
+              >
+                {outletItem.namaOutlet} | {outletItem.kodeOutlet}
+                {outletItem.kodeOutlet === myOutlet?.data?.kodeOutlet
+                  ? " (Saya)"
+                  : ""}
+              </option>
+            ))}
+          </select>
         </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-gray-700 flex items-center gap-1">
-            <Filter className="w-4 h-4 text-blue-950" />
-            Jumlah Data
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-600 flex items-center gap-1">
+            <Users className="w-3.5 h-3.5 text-blue-950" />
+            SPG
           </label>
           <select
-            className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-200 focus:border-blue-950 transition-all duration-200 appearance-none bg-white"
+            className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded-lg focus:ring-1 focus:ring-blue-200 focus:border-blue-950 appearance-none bg-white"
+            value={spg}
+            onChange={(e) => setSpg(e.target.value)}
+          >
+            <option value="">Semua SPG</option>
+            {spgData?.data?.map((spgItem) => (
+              <option key={spgItem._id} value={spgItem._id}>
+                {spgItem.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-600 flex items-center gap-1">
+            <UserCircle className="w-3.5 h-3.5 text-blue-950" />
+            Kasir
+          </label>
+          <select
+            className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded-lg focus:ring-1 focus:ring-blue-200 focus:border-blue-950 appearance-none bg-white"
+            value={kasir?.username}
+            onChange={(e) => setKasir(e.target.value)}
+          >
+            <option value="">Semua Kasir</option>
+            {accountsData?.data?.map((account) => (
+              <option key={account.username} value={account.username}>
+                {account.username}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-600 flex items-center gap-1">
+            <Filter className="w-3.5 h-3.5 text-blue-950" />
+            Limit
+          </label>
+          <select
+            className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded-lg focus:ring-1 focus:ring-blue-200 focus:border-blue-950 appearance-none bg-white"
             value={limit}
             onChange={(e) => setLimit(e.target.value)}
           >
@@ -958,57 +981,13 @@ const Invoices = () => {
           </select>
         </div>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-gray-700 flex items-center gap-1">
-            <Users className="w-4 h-4 text-blue-950" />
-            SPG
-          </label>
-          <div className="relative">
-            <Users className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-400" />
-            <select
-              className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-200 focus:border-blue-950 transition-all duration-200 appearance-none bg-white"
-              value={spg}
-              onChange={(e) => setSpg(e.target.value)}
-            >
-              <option value="">Semua SPG</option>
-              {spgData?.data?.map((spgItem) => (
-                <option key={spgItem._id} value={spgItem._id}>
-                  {spgItem.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-gray-700 flex items-center gap-1">
-            <UserCircle className="w-4 h-4 text-blue-950" />
-            Kasir
-          </label>
-          <div className="relative">
-            <UserCircle className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-400" />
-            <select
-              className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-200 focus:border-blue-950 transition-all duration-200 appearance-none bg-white"
-              value={kasir?.username}
-              onChange={(e) => setKasir(e.target.value)}
-            >
-              <option value="">Semua Kasir</option>
-              {accountsData?.data?.map((account) => (
-                <option key={account.username} value={account.username}>
-                  {account.username}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
       <button
         onClick={exportToCSV}
         disabled={!invoiceData?.data?.length}
-        className="w-full bg-gradient-to-r from-blue-600 to-blue-700 text-white py-3 rounded-xl font-medium hover:from-blue-700 hover:to-blue-800 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-blue-950/25"
+        className="w-full md:w-auto bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
       >
-        <Download className="w-5 h-5" />
-        Export ke CSV
+        <Download className="w-4 h-4" />
+        Export CSV
       </button>
     </>
   );
@@ -1021,63 +1000,39 @@ const Invoices = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50/30 to-gray-50">
-      <div className="container mx-auto px-3 sm:px-6 lg:px-8 py-4 md:py-8">
-        {/* Header Section dengan Gradient */}
-        <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-2xl shadow-xl mb-4 md:mb-8 p-4 md:p-6 text-white">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-            <div className="flex items-center gap-3 md:gap-4">
-              <div className="p-2 md:p-3 bg-white/20 rounded-2xl backdrop-blur-sm">
-                <CreditCard className="w-6 h-6 md:w-8 md:h-8" />
-              </div>
-              <div>
-                <h1 className="text-xl md:text-3xl font-bold">
-                  Manajemen Transaksi
-                </h1>
-                <p className="text-blue-100 mt-1 text-sm md:text-base max-md:hidden">
-                  Pantau dan kelola seluruh transaksi dengan detail penjualan
-                  lengkap
-                </p>
-              </div>
+    <div className="min-h-[calc(100vh-4rem)] bg-gradient-to-br from-blue-50/30 to-gray-50 flex flex-col">
+      <div className="container mx-auto px-3 sm:px-4 lg:px-6 py-2 md:py-3 flex-1 flex flex-col min-h-0 w-full max-w-[1600px]">
+        {/* Header compact */}
+        <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-xl shadow mb-2 px-3 py-2.5 text-white shrink-0">
+          <div className="flex flex-row justify-between items-center gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <CreditCard className="w-5 h-5 shrink-0 opacity-90" />
+              <h1 className="text-base md:text-lg font-bold truncate">
+                Manajemen Transaksi
+              </h1>
             </div>
-
-            {/* Search Bar */}
-            <div className="w-full md:w-auto">
-              <div className="flex items-center bg-white/10 backdrop-blur-sm rounded-xl border border-white/20 overflow-hidden">
-                <div className="pl-3">
-                  <Search className="w-5 h-5 text-white/70" />
-                </div>
-                <input
-                  type="text"
-                  placeholder="Cari invoice..."
-                  className="bg-transparent border-0 text-white placeholder-white/70 focus:outline-none px-3 py-2.5 w-full md:w-64"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-                <button className="bg-white/20 hover:bg-white/30 transition-colors px-4 py-2.5 text-white font-medium">
-                  Cari
-                </button>
-              </div>
+            <div className="flex items-center bg-white/10 rounded-lg border border-white/20 overflow-hidden max-w-[min(100%,18rem)]">
+              <Search className="w-4 h-4 text-white/70 ml-2 shrink-0" />
+              <input
+                type="text"
+                placeholder="Cari invoice..."
+                className="bg-transparent border-0 text-white placeholder-white/70 focus:outline-none px-2 py-1.5 text-sm w-full min-w-0"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
             </div>
           </div>
         </div>
 
-        {/* Filter Section */}
-        <div className="bg-white rounded-2xl shadow-xl border border-blue-100 mb-4 md:mb-8 overflow-hidden">
-          <div className="hidden md:block bg-gradient-to-r from-blue-950 to-blue-600 px-6 py-3">
-            <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-              <Filter className="w-5 h-5" />
-              Filter Transaksi
-            </h2>
-          </div>
-
+        {/* Filter collapsible — hemat ruang vertikal */}
+        <div className="bg-white rounded-xl shadow border border-blue-100 mb-2 overflow-hidden shrink-0">
           <button
             type="button"
-            className="md:hidden w-full flex items-center justify-between gap-2 bg-gradient-to-r from-blue-950 to-blue-600 px-4 py-3 text-white"
-            onClick={() => setMobileFilterOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 bg-gradient-to-r from-blue-950 to-blue-600 px-3 py-2 text-white text-sm"
+            onClick={() => setFilterOpen((prev) => !prev)}
           >
-            <span className="font-semibold flex items-center gap-2">
-              <Filter className="w-5 h-5" />
+            <span className="font-medium flex items-center gap-2">
+              <Filter className="w-4 h-4" />
               Filter & Export
               {activeFilterCount > 0 && (
                 <span className="badge badge-sm bg-white/20 border-0">
@@ -1085,23 +1040,20 @@ const Invoices = () => {
                 </span>
               )}
             </span>
-            {mobileFilterOpen ? (
-              <ChevronUp className="w-5 h-5" />
+            {filterOpen ? (
+              <ChevronUp className="w-4 h-4" />
             ) : (
-              <ChevronDown className="w-5 h-5" />
+              <ChevronDown className="w-4 h-4" />
             )}
           </button>
-
-          <div
-            className={`p-4 md:p-6 ${mobileFilterOpen ? "block" : "hidden"} md:block`}
-          >
-            {renderFilterFields()}
-          </div>
+          {filterOpen ? (
+            <div className="p-3">{renderFilterFields()}</div>
+          ) : null}
         </div>
 
-        {/* Status Tabs */}
-        <div className="bg-white rounded-2xl shadow-xl border border-blue-100 mb-4 md:mb-8 p-3 md:p-4">
-          <div className="flex gap-2 overflow-x-auto pb-1">
+        {/* Status Tabs compact */}
+        <div className="bg-white rounded-xl shadow border border-blue-100 mb-2 p-1.5 shrink-0">
+          <div className="flex gap-1.5 overflow-x-auto">
             {[
               { key: "all", label: "Semua", icon: Filter },
               { key: "complete", label: "Selesai", icon: CheckCircle },
@@ -1113,13 +1065,13 @@ const Invoices = () => {
                 <button
                   key={tab.key}
                   onClick={() => setStatus(tab.key)}
-                  className={`flex items-center gap-2 px-3 md:px-6 py-2 md:py-2.5 rounded-xl font-medium transition-all duration-200 shrink-0 ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors shrink-0 ${
                     status === tab.key
                       ? statusTabActiveClass[tab.key]
                       : "bg-gray-100 text-gray-600 hover:bg-gray-200"
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-3.5 h-3.5" />
                   <span className="max-md:hidden">{tab.label}</span>
                 </button>
               );
@@ -1127,8 +1079,8 @@ const Invoices = () => {
           </div>
         </div>
 
-        {/* Table Section */}
-        <div className="bg-white rounded-2xl shadow-xl border border-blue-100 overflow-hidden">
+        {/* Table — tinggi terbatas; scroll X+Y di satu container supaya scrollbar horizontal selalu di tepi bawah viewport (bukan mentok konten) */}
+        <div className="bg-white rounded-xl shadow border border-blue-100 overflow-hidden flex-1 min-h-0 flex flex-col max-h-[calc(95vh-10rem)]">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-16 px-4">
               <div className="relative">
@@ -1168,6 +1120,7 @@ const Invoices = () => {
             </div>
           ) : (
             <>
+              <div className="flex-1 min-h-0 overflow-auto overscroll-contain">
               {/* Tampilan kartu — mobile */}
               <div className="md:hidden divide-y divide-gray-100">
                 {invoiceData?.data?.map((invoice) => (
@@ -1237,15 +1190,15 @@ const Invoices = () => {
                 ))}
               </div>
 
-              {/* Tabel — desktop */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full">
-                  <thead className="bg-gradient-to-r from-blue-50 to-blue-100/50">
+              {/* Tabel — desktop: jangan overflow-x di sini (scrollbar-nya ikut turun ke dasar konten). Biarkan parent overflow-auto yang scroll X+Y. */}
+              <div className="hidden md:block">
+                <table className="w-full min-w-max">
+                  <thead className="bg-gradient-to-r from-blue-50 to-blue-100/50 sticky top-0 z-10">
                     <tr>
-                      <th className="px-4 py-3 text-center text-xs font-semibold text-blue-800 uppercase tracking-wider">
+                      <th className="px-3 py-2 text-center text-xs font-semibold text-blue-800 uppercase tracking-wider">
                         Aksi
                       </th>
-                      <th className="w-12 px-4 py-3"></th>
+                      <th className="w-10 px-2 py-2"></th>
                       <th
                         className="px-4 py-3 text-left text-xs font-semibold text-blue-800 uppercase tracking-wider cursor-pointer hover:bg-blue-200/50"
                         onClick={() => setsortBy("invoice")}
@@ -1503,8 +1456,11 @@ const Invoices = () => {
                   </tbody>
                 </table>
               </div>
+              </div>
 
-              {renderPagination()}
+              <div className="shrink-0 border-t border-blue-50">
+                {renderPagination()}
+              </div>
             </>
           )}
         </div>

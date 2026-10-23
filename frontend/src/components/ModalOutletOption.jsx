@@ -5,6 +5,7 @@ import { getOuletList } from "@/api/outletApi";
 export default function ModalOutletOption({
   authorizedOutlets = [],
   onSubmit,
+  title = "Pilih outlet (kosong = semua outlet)",
 }) {
   const { data: outletList } = useQuery({
     queryKey: ["outlet"],
@@ -26,9 +27,7 @@ export default function ModalOutletOption({
   return (
     <dialog id="pickmultioutlet" className="modal absolute">
       <div className="modal-box relative pb-10 w-full max-w-4xl">
-        <h2 className="font-bold text-center mb-4">
-          Pilih outlet untuk promo ini
-        </h2>
+        <h2 className="font-bold text-center mb-4">{title}</h2>
 
         <div className="overflow-y-auto" style={{ maxHeight: "700px" }}>
           <table className="table w-full">

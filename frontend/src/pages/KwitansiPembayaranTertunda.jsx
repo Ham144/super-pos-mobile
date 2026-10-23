@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getInvoicesByStatus, markInvoiceAsPrinted } from "../api/invoiceApi";
 import toast from "react-hot-toast";
-import { Link } from "react-router-dom";
 import {
   Search,
   Clock,
@@ -65,7 +64,7 @@ const KwitansiPembayaranTertunda = () => {
   const handleCancel = (invoiceId) => {
     if (
       window.confirm(
-        "Apakah Anda yakin ingin menandai invoice ini sebagai sudah dicetak? Invoice ini tidak akan dikirim email oleh cron job.",
+        "Tandai kwitansi sudah dicetak? Invoice hilang dari antrian ini (tidak mengirim email).",
       )
     ) {
       markAsPrinted(invoiceId);
@@ -104,11 +103,11 @@ const KwitansiPembayaranTertunda = () => {
               </div>
               <div>
                 <h1 className="text-3xl font-bold text-white">
-                  Kwitansi Pembayaran Tertunda
+                  Kwitansi Belum Dicetak
                 </h1>
                 <p className="text-blue-100 mt-1">
-                  Daftar invoice yang sudah dibayar namun belum dicetak bukti
-                  pembayaran
+                  Antrian manual: invoice lunas (`done`) yang belum
+                  `isPrintedKwitansi` — bukan antrean email cron
                 </p>
               </div>
             </div>
@@ -156,26 +155,19 @@ const KwitansiPembayaranTertunda = () => {
                     </span>
                   </li>
                   <li className="flex items-center gap-2">
-                    <Mail className="w-4 h-4 text-blue-950" />
+                    <Printer className="w-4 h-4 text-blue-950" />
                     <span>
-                      Memiliki email pelanggan (
-                      <code className="bg-gray-100 px-1 rounded">customer</code>
-                      )
+                      Cetak / tandai di mobile atau tombol di halaman ini
                     </span>
                   </li>
                 </ul>
               </div>
-              <div className="bg-blue-100/50 rounded-xl p-4 border border-blue-200">
-                <p className="text-sm text-blue-800">
-                  <span className="font-medium">Info Pengiriman:</span> Invoice
-                  akan dikirim otomatis setiap jam 7 pagi. Atur konfigurasi SMTP
-                  di{" "}
-                  <Link
-                    to="/email_config"
-                    className="text-blue-600 font-semibold hover:underline"
-                  >
-                    Email Config
-                  </Link>
+              <div className="bg-amber-50 rounded-xl p-4 border border-amber-200 max-w-sm">
+                <p className="text-sm text-amber-900">
+                  <span className="font-medium">Catatan:</span> Cron email
+                  kwitansi & SMTP global sudah tidak dipakai untuk alur utama.
+                  Kwitansi lewat cetak mobile / WhatsApp. Tombol “tandai
+                  tercetak” hanya membersihkan antrian UI ini.
                 </p>
               </div>
             </div>

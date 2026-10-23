@@ -5,12 +5,40 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import TcpSocket from "react-native-tcp-socket";
 import printerFormatter from "../utils/printerFormatter";
 import { formatCurrency } from "../utils/FormatCurrency.js";
-import { buildReceiptAmounts, getZeroTax } from "../utils/indonesianTaxation.js";
 import exactTimeFormatterReadable from "../utils/exactTimeFormatterReadable.js";
 
-/** Harga di bill sudah termasuk PPN. Tampilkan baris & potongan sebagai DPP (sebelum pajak). */
-const formatRpExclTax = (inclusiveAmount) =>
-  `Rp ${getZeroTax(inclusiveAmount).toLocaleString("id-ID")}`;
+/** Harga di bill sudah termasuk PPN — tampilkan sama seperti di aplikasi. */
+const formatRpInclTax = (inclusiveAmount) =>
+  `Rp ${Number(inclusiveAmount || 0).toLocaleString("id-ID")}`;
+
+const PRINT_BILL_KEY = "printBillEnabled";
+const PRINT_KWITANSI_KEY = "printKwitansiEnabled";
+
+const readPrintFlag = async (key, label) => {
+  try {
+    const raw = await AsyncStorage.getItem(key);
+    if (raw == null || raw === "") return true;
+    return raw === "true" || raw === true;
+  } catch (error) {
+    console.log(`[${label}] gagal baca flag, anggap enabled:`, error?.message || error);
+    return true;
+  }
+};
+
+/** Default nyala. Hanya cetak bill. */
+export const isPrintBillEnabled = async () => readPrintFlag(PRINT_BILL_KEY, "printBill");
+
+/** Default nyala. Hanya bukti pembayaran / kwitansi. */
+export const isPrintKwitansiEnabled = async () =>
+  readPrintFlag(PRINT_KWITANSI_KEY, "printKwitansi");
+
+export const setPrintBillEnabled = async (enabled) => {
+  await AsyncStorage.setItem(PRINT_BILL_KEY, enabled ? "true" : "false");
+};
+
+export const setPrintKwitansiEnabled = async (enabled) => {
+  await AsyncStorage.setItem(PRINT_KWITANSI_KEY, enabled ? "true" : "false");
+};
 
 /**
  * Kirim ESC/POS ke printer TCP.
@@ -126,28 +154,16 @@ const sendEscPosToPrinter = (ipPrinter, portPrinter, message) =>
     }
   });
 
+/** Footer struk: Total inclusive saja + catatan PPN (hindari bingung dengan DPP). */
 const appendTaxFooter = (message, printerFormatter, total) => {
-  // total = harga bayar (inclusive). Subtotal + PPN = Total.
-  const amounts = buildReceiptAmounts(total);
-  message += "\n";
-  message += printerFormatter.formatColumns(
-    "SUBTOTAL",
-    "",
-    `Rp ${amounts.subtotalExclTax.toLocaleString("id-ID")}`,
-  );
-  message += "\n";
-  message += printerFormatter.formatColumns(
-    "PPN 11%",
-    "",
-    `Rp ${amounts.tax.toLocaleString("id-ID")}`,
-  );
   message += "\n";
   message += printerFormatter.formatColumns(
     "TOTAL",
     "",
-    `Rp ${amounts.total.toLocaleString("id-ID")}`,
+    `Rp ${Number(total || 0).toLocaleString("id-ID")}`,
   );
   message += "\n";
+  message += "Harga termasuk PPN 11%\n";
   return message;
 };
 
@@ -319,10 +335,17 @@ export const printTest = async (config) => {
       _id,
       kodeInvoice,
       navSalesOrderNo,
+      navSalesInvoiceNo,
+      navInvoiceReturnValue,
     } = bill;
   
     if (!bill) {
       throw new Error("terjadi kesalahan mencetak customer bill");
+    }
+
+    if (!(await isPrintBillEnabled())) {
+      console.log("[printCetakBillCustomer] cetak bill dimatikan, skip");
+      return true;
     }
 
     // Stateless: tanpa SO valid dari NAV → gagal. Tidak ada fallback teks palsu.
@@ -388,8 +411,8 @@ export const printTest = async (config) => {
       currentBill.forEach((item) => {
         const left = item?.sku;
         const middle = `x ${item?.quantity}`;
-        // totalRp inclusive → tampilkan DPP agar selaras SUBTOTAL
-        const right = formatRpExclTax(item.totalRp);
+        // totalRp inclusive — sama dengan harga di aplikasi
+        const right = formatRpInclTax(item.totalRp);
 
         message += item?.description + "\n";
         message += printerFormatter.formatColumns(left, middle, right) + "\n";
@@ -399,7 +422,7 @@ export const printTest = async (config) => {
           diskons?.filter((d) => d.description === item.description) || [];
         relatedDiskons.forEach((diskon) => {
           const potongan = diskon?.diskonInfo.RpPotonganHarga
-            ? formatRpExclTax(diskon.diskonInfo.RpPotonganHarga)
+            ? formatRpInclTax(diskon.diskonInfo.RpPotonganHarga)
             : `${diskon.voucherInfo.potongan.$numberDecimal * 100}%`;
           message +=
             printerFormatter.formatColumns(
@@ -468,6 +491,21 @@ export const printTest = async (config) => {
       message += "-".repeat(totalWidth) + "\n";
       message += "Silahkan membayar di kasir\n";
       message += "-".repeat(totalWidth) + "\n";
+
+      const siOnBill =
+        navSalesInvoiceNo ||
+        (navInvoiceReturnValue
+          ? String(navInvoiceReturnValue).split(";")[0].trim()
+          : "");
+      const siBarcodeBill = printerFormatter.buildCode128Barcode(siOnBill);
+      if (siBarcodeBill) {
+        message += ESC_ALIGN_CENTER;
+        message += ESC_FONT_SIZE_NORMAL;
+        message += "\nSI\n";
+        message += siBarcodeBill;
+        message += "\n";
+        message += "-".repeat(totalWidth) + "\n";
+      }
   
       //footer
       message += ESC_ALIGN_LEFT;
@@ -525,6 +563,11 @@ export const printTest = async (config) => {
   
     if (!bill) {
       throw new Error("terjadi kesalahan mencetak customer bill");
+    }
+
+    if (!(await isPrintKwitansiEnabled())) {
+      console.log("[printCetakKwitansi] cetak bukti pembayaran dimatikan, skip");
+      return true;
     }
 
     // Stateless: SO wajib untuk kwitansi unpaid. Setelah lunas (ada bukti bayar/SI),
@@ -630,8 +673,8 @@ export const printTest = async (config) => {
       currentBill.forEach((item) => {
         const left = item?.sku;
         const middle = `x ${item?.quantity}`;
-        // totalRp inclusive → tampilkan DPP agar selaras SUBTOTAL
-        const right = formatRpExclTax(item.totalRp);
+        // totalRp inclusive — sama dengan harga di aplikasi
+        const right = formatRpInclTax(item.totalRp);
 
         message += item?.description + "\n";
         message += printerFormatter.formatColumns(left, middle, right) + "\n";
@@ -648,7 +691,7 @@ export const printTest = async (config) => {
           const info = diskon?.diskonInfo || {};
           let potongan = "-";
           if (info.RpPotonganHarga != null && Number(info.RpPotonganHarga) > 0) {
-            potongan = formatRpExclTax(info.RpPotonganHarga);
+            potongan = formatRpInclTax(info.RpPotonganHarga);
           } else if (info.percentPotonganHarga != null) {
             potongan = `${Number(info.percentPotonganHarga) * 100}%`;
           } else {
@@ -724,6 +767,18 @@ export const printTest = async (config) => {
       message += "-".repeat(totalWidth) + "\n";
       message += "Terimakasih atas pembelian!\n";
       message += "-".repeat(totalWidth) + "\n";
+
+      // Barcode 1D (CODE128) nomor SI / sales invoice
+      const siBarcode = printerFormatter.buildCode128Barcode(siNumber);
+      if (siBarcode) {
+        message += ESC_ALIGN_CENTER;
+        message += ESC_FONT_SIZE_NORMAL;
+        message += "\n";
+        message += "SI\n";
+        message += siBarcode;
+        message += "\n";
+        message += "-".repeat(totalWidth) + "\n";
+      }
   
       //footer
       message += ESC_ALIGN_LEFT;

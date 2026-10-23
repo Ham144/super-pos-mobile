@@ -9,9 +9,17 @@ import {
   ToastAndroid,
   ScrollView,
   ActivityIndicator,
+  Switch,
 } from "react-native";
 import { Picker } from "@react-native-picker/picker";
-import { getPrinterConfigs, printTest } from "../api";
+import {
+  getPrinterConfigs,
+  printTest,
+  isPrintBillEnabled,
+  setPrintBillEnabled,
+  isPrintKwitansiEnabled,
+  setPrintKwitansiEnabled,
+} from "../api";
 
 const STORAGE_KEY = "printerConfigs";
 
@@ -35,10 +43,48 @@ const PengaturanPrinterConfig = () => {
   const [loading, setLoading] = useState(true);
   const [loadingTest, setLoadingTest] = useState(false);
   const [savingSelection, setSavingSelection] = useState(false);
+  const [printBillEnabled, setPrintBillEnabledState] = useState(true);
+  const [printKwitansiEnabled, setPrintKwitansiEnabledState] = useState(true);
 
   useEffect(() => {
     loadPrinterConfigs();
+    isPrintBillEnabled()
+      .then(setPrintBillEnabledState)
+      .catch(() => setPrintBillEnabledState(true));
+    isPrintKwitansiEnabled()
+      .then(setPrintKwitansiEnabledState)
+      .catch(() => setPrintKwitansiEnabledState(true));
   }, []);
+
+  const handleTogglePrintBill = async (next) => {
+    setPrintBillEnabledState(next);
+    try {
+      await setPrintBillEnabled(next);
+      ToastAndroid.show(
+        next ? "Cetak bill diaktifkan" : "Cetak bill dimatikan",
+        ToastAndroid.SHORT,
+      );
+    } catch (error) {
+      console.error("Gagal menyimpan pengaturan cetak bill:", error);
+      setPrintBillEnabledState(!next);
+      Alert.alert("Error", "Gagal menyimpan pengaturan cetak bill");
+    }
+  };
+
+  const handleTogglePrintKwitansi = async (next) => {
+    setPrintKwitansiEnabledState(next);
+    try {
+      await setPrintKwitansiEnabled(next);
+      ToastAndroid.show(
+        next ? "Cetak bukti pembayaran diaktifkan" : "Cetak bukti pembayaran dimatikan",
+        ToastAndroid.SHORT,
+      );
+    } catch (error) {
+      console.error("Gagal menyimpan pengaturan bukti pembayaran:", error);
+      setPrintKwitansiEnabledState(!next);
+      Alert.alert("Error", "Gagal menyimpan pengaturan bukti pembayaran");
+    }
+  };
 
   const persistPrinterConfigs = async (configs, selectedId) => {
     const normalized = configs.map((config) => ({
@@ -261,6 +307,37 @@ const PengaturanPrinterConfig = () => {
       </View>
 
       <View style={styles.section}>
+        <View style={styles.toggleRow}>
+          <View style={styles.toggleText}>
+            <Text style={styles.sectionTitle}>Cetak bill</Text>
+            <Text style={styles.helperText}>
+              Nonaktif: cetak bill dilewati. Bukti pembayaran tidak ikut berubah.
+            </Text>
+          </View>
+          <Switch
+            value={printBillEnabled}
+            onValueChange={handleTogglePrintBill}
+            trackColor={{ false: "#d1d5db", true: "#93c5fd" }}
+            thumbColor={printBillEnabled ? "#1d4ed8" : "#f4f4f5"}
+          />
+        </View>
+        <View style={[styles.toggleRow, styles.toggleRowGap]}>
+          <View style={styles.toggleText}>
+            <Text style={styles.sectionTitle}>Cetak bukti pembayaran</Text>
+            <Text style={styles.helperText}>
+              Nonaktif: kwitansi dilewati. Cetak bill tidak ikut berubah.
+            </Text>
+          </View>
+          <Switch
+            value={printKwitansiEnabled}
+            onValueChange={handleTogglePrintKwitansi}
+            trackColor={{ false: "#d1d5db", true: "#93c5fd" }}
+            thumbColor={printKwitansiEnabled ? "#1d4ed8" : "#f4f4f5"}
+          />
+        </View>
+      </View>
+
+      <View style={styles.section}>
         <Text style={styles.sectionTitle}>Detail Konfigurasi Aktif</Text>
 
         {currentConfig ? (
@@ -364,6 +441,23 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#374151",
     marginBottom: 8,
+  },
+  toggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    borderWidth: 1,
+    borderColor: "#dbeafe",
+    borderRadius: 12,
+    padding: 16,
+    backgroundColor: "#eff6ff",
+  },
+  toggleRowGap: {
+    marginTop: 12,
+  },
+  toggleText: {
+    flex: 1,
   },
   refreshButton: {
     backgroundColor: "#dbeafe",

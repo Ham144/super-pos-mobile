@@ -11,7 +11,6 @@ export const BACKEND_URLS = {
 export const BASE_URL = BACKEND_URLS[environment];
 
 
-
 export const APP_NAME = "CSI SUPER POS";
 export const APP_DESC =
   "Sistem POS by CSI untuk penjualan di outlet dan event besar";

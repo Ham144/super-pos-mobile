@@ -35,6 +35,8 @@ import { useOnlineSync } from "../hooks/useOnlineSync";
 const PAGE_LIMIT = 50;
 /** Poll halaman yang sedang terlihat — bukan dump katalog penuh. */
 const LIVE_STOCK_POLL_MS = 30_000;
+/** Max loncat halaman Mongo yang penuh qty 0 (hindari loop ribuan SKU). */
+const MAX_EMPTY_STOCK_PAGE_SKIPS = 5;
 
 const LibrariesScreen = () => {
   const [showfilterModal, setshowFilterModal] = useState(false);
@@ -76,6 +78,10 @@ const LibrariesScreen = () => {
   const livePollRef = useRef(null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
+  /** Outlet yang datanya sedang ditampilkan — ganti outlet = wajib flush list. */
+  const listOutletIdRef = useRef(null);
+  const outletIdRef = useRef(outlet?._id || null);
+  outletIdRef.current = outlet?._id || null;
 
   // Prefer outlet store — jangan default ke offline sebelum mode ketahuan
   const isStateless = outlet?.mode === MODE_OUTLET.stateless;
@@ -119,6 +125,7 @@ const LibrariesScreen = () => {
       append = false,
       searchKey = "",
       force = false,
+      _emptySkips = 0,
     } = {}) => {
       // Poll/bootstrap: skip jika sudah ada fetch. Pull-to-refresh: force=true.
       if (fetchInFlightRef.current && !append && !force) return;
@@ -131,7 +138,7 @@ const LibrariesScreen = () => {
       setIsLoadingLive(true);
       try {
         // Hanya di refresh halaman 1: cek apakah admin sudah ganti ke offline
-        if (!append && page === 1) {
+        if (!append && page === 1 && _emptySkips === 0) {
           const reconciled = await reconcileOutletIfNeeded();
           if (reconciled?.mode === MODE_OUTLET.offline) {
             // Jangan kosongkan list — bootstrap offline effect akan isi dari dump
@@ -148,24 +155,55 @@ const LibrariesScreen = () => {
         // Pull baru / poll berikutnya sudah jalan — abaikan hasil ini
         if (!append && generation !== fetchGenerationRef.current) return;
 
-        const pageData = normalizeInventories(response?.data || []);
         const totalItems = Number(response?.totalItems || 0);
-        // hasMore dari BE (hitung Mongo sebelum filter qty NAV 0) — jangan berhenti
-        // hanya karena halaman ini kosong setelah filter stok.
         const apiHasMore =
           typeof response?.hasMore === "boolean"
             ? response.hasMore
             : page * PAGE_LIMIT < totalItems;
 
-        // Ganti atomik — jangan wipe list sebelum data datang (flash empty saat lock/poll)
+        let pageData = normalizeInventories(response?.data || []);
+        // Stateless: sembunyikan stok habis di list (bukan tugas "pembersih" ganti outlet)
+        if (outlet?.mode === MODE_OUTLET.stateless) {
+          pageData = pageData.filter((item) => Number(item?.quantity) > 0);
+        }
+
+        // Halaman Mongo penuh qty 0 → loncat max N halaman (bukan scan 4000 SKU)
+        if (
+          !append &&
+          pageData.length === 0 &&
+          apiHasMore &&
+          _emptySkips < MAX_EMPTY_STOCK_PAGE_SKIPS &&
+          outlet?.mode === MODE_OUTLET.stateless
+        ) {
+          fetchInFlightRef.current = false;
+          return fetchLiveInventories({
+            page: page + 1,
+            append: false,
+            searchKey,
+            force: true,
+            _emptySkips: _emptySkips + 1,
+          });
+        }
+
+        // Ganti atomik — jangan wipe list sebelum data datang (flash empty saat lock/poll).
+        // Tapi JANGAN pertahankan list outlet lama setelah ganti outlet.
+        const sameOutlet =
+          listOutletIdRef.current &&
+          outletIdRef.current &&
+          String(listOutletIdRef.current) === String(outletIdRef.current);
         setFilteredInventories((prev) => {
-          if (!append && pageData.length === 0 && prev.length > 0) {
-            // Response kosong transient — pertahankan list lama
+          if (
+            !append &&
+            pageData.length === 0 &&
+            prev.length > 0 &&
+            sameOutlet
+          ) {
             return prev;
           }
           const merged = append ? [...prev, ...pageData] : pageData;
           return normalizeInventories(merged);
         });
+        listOutletIdRef.current = outletIdRef.current;
         setLivePage(page);
         setLiveHasMore(apiHasMore);
       } catch (error) {
@@ -184,7 +222,7 @@ const LibrariesScreen = () => {
         setIsLoadingLive(false);
       }
     },
-    [reconcileOutletIfNeeded],
+    [reconcileOutletIfNeeded, outlet?.mode],
   );
 
   const refreshLivePage = useCallback(() => {
@@ -260,6 +298,21 @@ const LibrariesScreen = () => {
   // Bootstrap: stateless = live only; offline = AsyncStorage dump
   useEffect(() => {
     const bootstrap = async () => {
+      const nextId = outlet?._id ? String(outlet._id) : null;
+      const prevId = listOutletIdRef.current
+        ? String(listOutletIdRef.current)
+        : null;
+      const outletSwitched = Boolean(prevId && nextId && prevId !== nextId);
+
+      // Ganti outlet: flush UI segera (AsyncStorage sudah di-reset di reconcile)
+      if (outletSwitched) {
+        setFilteredInventories([]);
+        setInventoriesOffline([]);
+        setLivePage(1);
+        setLiveHasMore(true);
+        listOutletIdRef.current = nextId;
+      }
+
       const lastUpdate = await AsyncStorage.getItem("lastInventoryUpdate");
       const userInfoRaw = await AsyncStorage.getItem("userInfo");
       const favoritedRaw = await AsyncStorage.getItem("favoritedInventorySkus");
@@ -269,8 +322,12 @@ const LibrariesScreen = () => {
       setUserInfo(userInfoRaw ? JSON.parse(userInfoRaw) : null);
 
       if (outlet?.mode === MODE_OUTLET.stateless) {
-        // Jangan setFilteredInventories([]) dulu — flash "Tidak ada inventori"
-        await fetchLiveInventories({ page: 1, append: false, searchKey: "" });
+        await fetchLiveInventories({
+          page: 1,
+          append: false,
+          searchKey: "",
+          force: outletSwitched,
+        });
         return;
       }
 
@@ -287,6 +344,7 @@ const LibrariesScreen = () => {
       const uniqueInventories = normalizeInventories(visibleInventories);
       setInventoriesOffline(uniqueInventories);
       setFilteredInventories(uniqueInventories);
+      listOutletIdRef.current = nextId;
     };
 
     bootstrap();

@@ -15,12 +15,16 @@ export const loginLdap = async (body) => {
   return response?.data;
 };
 
-export const createNewUser = async (body) => {
-  if (body.roleName === "SPG") {
+const assertNotSpgRole = (roleName) => {
+  if (String(roleName || "").trim().toUpperCase() === "SPG") {
     throw new Error(
-      "Error: SPG Bukanlah jenis akun, pergi kehalaman spg untuk mendaftar spg"
+      "SPG bukan akun login. Buat data SPG di halaman SPG Reference.",
     );
   }
+};
+
+export const createNewUser = async (body) => {
+  assertNotSpgRole(body.roleName);
   const response = await axios.post(
     `${BASE_URL}/api/v1/auth/createNewUser`,
     body,
@@ -62,9 +66,10 @@ export const getAllAccount = async () => {
 };
 
 export const updateUser = async (body) => {
-  if (body.type != "SPG" && body.roleName === "") {
+  if (!body.roleName) {
     throw new Error("Role name diperlukan");
   }
+  assertNotSpgRole(body.roleName);
 
   // Pastikan kodeKasir tersedia dan valid
   if (body.kodeKasir && body.kodeKasir.length !== 3) {
@@ -98,5 +103,47 @@ export const assignUserToOutlet = async (body) => {
   const response = await axios.post(`${BASE_URL}/api/v1/auth/assignUserToOutlet`, body, {
     withCredentials: true,
   });
+  return response.data;
+};
+
+/** Apply Access Profile ke banyak user sekaligus */
+export const applyAccessProfile = async (body) => {
+  const response = await axios.post(
+    `${BASE_URL}/api/v1/auth/applyAccessProfile`,
+    body,
+    { withCredentials: true },
+  );
+  return response.data;
+};
+
+/** Access Profile (IAM) — list profil deny-list reusable */
+export const getRbacTemplates = async () => {
+  const response = await axios.get(`${BASE_URL}/api/v1/rbac/templates`, {
+    withCredentials: true,
+  });
+  return response.data;
+};
+
+export const createRbacTemplate = async (body) => {
+  const response = await axios.post(`${BASE_URL}/api/v1/rbac/templates`, body, {
+    withCredentials: true,
+  });
+  return response.data;
+};
+
+export const updateRbacTemplate = async (id, body) => {
+  const response = await axios.put(
+    `${BASE_URL}/api/v1/rbac/templates/${id}`,
+    body,
+    { withCredentials: true },
+  );
+  return response.data;
+};
+
+export const deleteRbacTemplate = async (id) => {
+  const response = await axios.delete(
+    `${BASE_URL}/api/v1/rbac/templates/${id}`,
+    { withCredentials: true },
+  );
   return response.data;
 };

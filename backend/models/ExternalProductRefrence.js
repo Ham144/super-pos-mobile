@@ -13,10 +13,21 @@ const externalProductReferenceSchema = new mongoose.Schema(
       default: "GET",
       enum: ["GET"],
     },
+    /** Base URL sumber — boleh berisi organization=ril; jangan strip query org */
     url: {
       type: String,
       required: true,
       trim: true,
+    },
+    /** Filter teks API sumber; kosong = searchKey= (katalog penuh per organization) */
+    searchKey: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    pageLimit: {
+      type: Number,
+      default: 1000,
     },
     x_api_key: {
       type: String,

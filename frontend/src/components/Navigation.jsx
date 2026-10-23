@@ -1,5 +1,5 @@
 import { useUserInfo } from "@/store";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router";
 import {
   ArrowRight,
@@ -27,7 +27,7 @@ import {
   Mail,
   MessageCircle,
   Network,
-  Bug,
+  Search,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { logout } from "@/api/authApi";
@@ -49,6 +49,7 @@ const SideDrawer = ({ children }) => {
   const { userInfo, setUserInfo, clearUserInfo } = useUserInfo();
   const [activeMenu, setActiveMenu] = useState();
   const [nosidebar, setNosidebar] = useState(false);
+  const [menuQuery, setMenuQuery] = useState("");
   const navigate = useNavigate();
   const pathname = useLocation().pathname;
   const queryClient = useQueryClient();
@@ -131,10 +132,9 @@ const SideDrawer = ({ children }) => {
       title: "REPORT",
       icon: BarChart3,
       items: [
-        { name: "SALES REPORT.", icon: BarChart3 },
+        { name: "SALES REPORT", icon: BarChart3 },
         { name: "INVOICES", icon: FileText },
-        { name: "STACK TRACE.", icon: Package },
-        { name: "REPORT LIST", icon: Bug },
+        { name: "STACK TRACE", icon: Package },
       ],
     },
     {
@@ -142,9 +142,9 @@ const SideDrawer = ({ children }) => {
       icon: Package,
       items: [
         { name: "ITEM LIBRARY", icon: Package },
-        { name: "PROMO.", icon: Percent },
+        { name: "PROMO", icon: Percent },
         { name: "DISKON", icon: Tags },
-        { name: "VOUCHER.", icon: Ticket },
+        { name: "VOUCHER", icon: Ticket },
       ],
     },
     {
@@ -173,9 +173,9 @@ const SideDrawer = ({ children }) => {
       title: "TRANSACTION SETTING",
       icon: Settings,
       items: [
-        { name: "OUTLET LIST", icon: Store },
+        { name: "OUTLET LIST.", icon: Store },
         { name: "PAYMENT METHOD", icon: CreditCard },
-        { name: "PRINTER CONFIG", icon: Printer },
+        { name: "PRINTER CONFIG.", icon: Printer },
         { name: "KWITANSI PEMBAYARAN TERTUNDA", icon: Receipt },
       ],
     },
@@ -184,8 +184,8 @@ const SideDrawer = ({ children }) => {
       icon: Zap,
       items: [
         { name: "EMAIL CONFIG", icon: Mail },
-        { name: "WHATSAPP CONFIG", icon: MessageCircle },
-        { name: "LDAP CONFIG", icon: Network },
+        { name: "WHATSAPP CONFIG.", icon: MessageCircle },
+        { name: "LDAP CONFIG.", icon: Network },
       ],
     },
   ];
@@ -202,6 +202,26 @@ const SideDrawer = ({ children }) => {
 
   const getMenuLabel = (name) =>
     name.replace("nosidebar", "").replace(".", "").replace("-", "");
+
+  const filteredMenuItems = useMemo(() => {
+    const q = menuQuery.trim().toLowerCase();
+    if (!q) return menuItems;
+    return menuItems
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => {
+          if (item.name.includes("-")) return false;
+          const label = getMenuLabel(item.name).toLowerCase();
+          const path = getMenuPath(item.name);
+          return (
+            label.includes(q) ||
+            path.includes(q) ||
+            group.title.toLowerCase().includes(q)
+          );
+        }),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [menuQuery]);
 
   function navigatTo(menu) {
     setActiveMenu(menu);
@@ -323,6 +343,26 @@ const SideDrawer = ({ children }) => {
         )}
 
         <div className="flex-1 overflow-y-auto overflow-hidden p-2">
+          {isShowSidebar ? (
+            <div className="relative mb-2 px-1">
+              <Search
+                size={14}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-blue-200 pointer-events-none"
+              />
+              <input
+                type="search"
+                value={menuQuery}
+                onChange={(e) => setMenuQuery(e.target.value)}
+                placeholder="Cari menu…"
+                aria-label="Cari menu"
+                className="w-full pl-8 pr-3 py-2 text-xs rounded-xl bg-blue-950/50 border border-blue-400/30 text-white placeholder:text-blue-200/70 focus:outline-none focus:border-blue-200"
+              />
+            </div>
+          ) : (
+            <div className="flex justify-center mb-2" title="Perluas sidebar untuk cari menu">
+              <Search size={18} className="text-blue-200" />
+            </div>
+          )}
           <div className="flex items-center justify-center w-full p-1">
             <div
               role="alert"
@@ -408,7 +448,7 @@ const SideDrawer = ({ children }) => {
               {/* Arrow Action Button */}
             </div>
           </div>
-          {menuItems.map((group, idx) => (
+          {filteredMenuItems.map((group, idx) => (
             <div key={idx} className="mt-3">
               {isShowSidebar && (
                 <h2 className="px-4 py-2 text-sm font-bold bg-blue-900 border-b border-blue-300 flex items-center gap-2">
@@ -455,6 +495,11 @@ const SideDrawer = ({ children }) => {
               </ul>
             </div>
           ))}
+          {isShowSidebar && menuQuery.trim() && !filteredMenuItems.length && (
+            <p className="text-center text-xs text-blue-100/80 py-6 px-2">
+              Tidak ada menu cocok “{menuQuery.trim()}”
+            </p>
+          )}
         </div>
 
         <div className="p-4 border-t border-blue-900 text-blue-200 text-xs bg-blue-900">

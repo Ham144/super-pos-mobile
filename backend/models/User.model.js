@@ -56,6 +56,12 @@ const userSchema = new mongoose.Schema(
       type: [String],
       default: () => [...DEFAULT_BLOCKED_ACCESS_LDAP],
     },
+    /** Access Profile (IAM) terakhir yang diterapkan — null = custom / tanpa profil */
+    accessProfileId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ReusableTemplateRBAC",
+      default: null,
+    },
     kodeKasir: {
       type: String,
       unique: true,

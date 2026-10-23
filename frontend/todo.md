@@ -146,11 +146,14 @@ bug fixing 2026-06-10
 - offline: dump ke AsyncStorage + sync-offline-mode
 - stateless: fetch partial/live dari getAllinventoriesMobile (tanpa AsyncStorage dump), jangan sentuh sync-offline-mode
 # SOAP dipakai belakangan untuk alur bill/stock check, bukan daftar library
-[] super_pos_csi: bisa input biaya berdasarkan category yg di config
-[] super_pos_csi: check stock berdasarkan wilayah (SOAP)
+[x] super_pos_csi: check stock berdasarkan wilayah (SOAP)
 # optimaasi lanjutan
 [x] /all_account page editing modal
 [x] /outlet page editing modal
 [x] /item_library page editing modal
 [x] dapatkan initial inventory dari soap (mode stateless)
 [x] dapatkan initial inventory dari soap (mode offline)
+20/10/2026
+[x] fix: print bill tiap item tampilkan after tax
+[x] fix: tombol konfirmasi & lanjut di dialog pilih spg kurang interaktif harus di klik 2x
+[x] barcode 1d SI/sales invoice di footer

@@ -498,9 +498,9 @@ export const useSyncSetting = create((set) => ({
 
 //config fitur enabled, aktiv semua default app
 export const useFiturEnabled = create((set) => ({
-  diskonEnabled: true,
-  promoEnabled: true,
-  futureVoucherEnabled: true,
+  diskonEnabled: false,
+  promoEnabled: false,
+  futureVoucherEnabled: false,
   setPromoEnabled: async (bool) => {
     set({ promoEnabled: bool });
     await AsyncStorage.setItem("promoEnabled", bool);

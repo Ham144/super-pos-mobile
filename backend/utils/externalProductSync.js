@@ -5,19 +5,42 @@ import BrandRefrensi from "../models/brand.model.js";
 import Outlet from "../models/Outlet.model.js";
 import { parseRpHargaDasar } from "./parseRpHargaDasar.js";
 
-/** Build request URL; always own searchKey/skip/limit (strip any baked into base URL). */
+/**
+ * Set/override paging + searchKey saja.
+ * JANGAN hapus query lain (organization, dll) — itu yang menentukan katalog sumber.
+ * value "" tetap di-set (contoh: searchKey=).
+ */
 export const appendQueryParams = (baseUrl, params) => {
   const url = new URL(baseUrl);
-  ["searchKey", "skip", "limit", "page"].forEach((key) => {
-    url.searchParams.delete(key);
-  });
-
   Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== "") {
+    if (value === undefined || value === null) {
+      url.searchParams.delete(key);
+    } else {
       url.searchParams.set(key, String(value));
     }
   });
   return url.toString();
+};
+
+/** Simpan URL sumber: pertahankan organization & query lain; buang hanya paging/searchKey. */
+export const sanitizeSourceUrl = (rawUrl) => {
+  const value = String(rawUrl || "").trim();
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    ["searchKey", "skip", "limit", "page"].forEach((key) => {
+      parsed.searchParams.delete(key);
+    });
+    return parsed.toString();
+  } catch {
+    const q = value.indexOf("?");
+    if (q < 0) return value;
+    const base = value.slice(0, q);
+    const params = new URLSearchParams(value.slice(q + 1));
+    ["searchKey", "skip", "limit", "page"].forEach((key) => params.delete(key));
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  }
 };
 
 /** Hapus index lama yang membuat sku unique global (jika masih ada di Mongo). */
@@ -84,19 +107,45 @@ export const fetchAllExternalProducts = async ({
   }
 
   const fetchPage = async (skip, limit) => {
-    const pageParams = { skip, limit };
-    // kosong = katalog penuh; jangan biarkan searchKey lama menempel di URL
-    if (searchKey) {
-      pageParams.searchKey = searchKey;
-    }
-    const response = await axios.get(appendQueryParams(url, pageParams), {
+    // selalu kirim searchKey= (boleh kosong) + skip/limit; organization dari URL tetap
+    const pageParams = {
+      searchKey: searchKey ?? "",
+      skip,
+      limit,
+    };
+    const requestUrl = appendQueryParams(url, pageParams);
+    const response = await axios.get(requestUrl, {
       headers,
       timeout: timeoutMs,
+      validateStatus: () => true,
     });
+
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(
+        `API sumber menolak akses (${response.status}: ${response.data?.message || "unauthorized"}). ` +
+          `Isi x-api-key di form Referensi Produk Awal, lalu sync lagi.`,
+      );
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(
+        `API sumber gagal (HTTP ${response.status}): ${
+          response.data?.message || JSON.stringify(response.data)?.slice(0, 200) || "unknown"
+        }`,
+      );
+    }
+
+    const msg = String(response.data?.message || "").toLowerCase();
+    if (msg.includes("session") || msg.includes("unauthorized") || msg.includes("api key")) {
+      throw new Error(
+        `API sumber: ${response.data.message}. Pastikan x-api-key valid.`,
+      );
+    }
+
     return {
       items: extractProductList(response.data),
       total:
         typeof response.data?.total === "number" ? response.data.total : null,
+      requestUrl,
     };
   };
 
@@ -155,9 +204,16 @@ export const syncExternalProductsForOutlet = async ({
   });
 
   if (!rawProducts.length) {
+    let orgHint = "";
+    try {
+      orgHint = new URL(config.url).searchParams.get("organization") || "";
+    } catch {
+      /* ignore */
+    }
     throw new Error(
-      `API sumber mengembalikan 0 produk (searchKey="${resolvedSearchKey || "(kosong = full catalog)"}"). ` +
-        `Kosongkan searchKey untuk katalog penuh, atau isi filter (contoh: QRH092). Jangan pakai kodeOutlet.`,
+      `API sumber mengembalikan 0 produk` +
+        (orgHint ? ` (organization=${orgHint})` : " (tanpa organization)") +
+        `. Cek kode organization di URL dan apakah x-api-key punya akses ke org itu.`,
     );
   }
 

@@ -35,6 +35,7 @@ import { midtransWebhookRouter } from "./routes/paymentMethod.route.js";
 import paymentMethodRoutes from "./routes/paymentMethod.route.js";
 import soapRoutes from "./routes/soap.route.js";
 import statelessBillRoutes from "./routes/statelessBill.route.js";
+import rbacTemplateRoutes from "./routes/rbacTemplate.route.js";
 
 const app = express();
 
@@ -128,6 +129,7 @@ app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/soap", soapRoutes);
 app.use("/api/v1/stateless", statelessBillRoutes);
 app.use("/api/v1/stackTraceSku", stackTraceSkuRoutes);
+app.use("/api/v1/rbac", rbacTemplateRoutes);
 
 const port = process.env.PORT;
 const host = process.env.HOST || "0.0.0.0";

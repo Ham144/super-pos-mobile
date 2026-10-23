@@ -4,7 +4,6 @@ import {
   CharacterSet,
   BreakLine,
 } from "node-thermal-printer";
-import { indonesianTaxation } from "./indonesianTaxation.js";
 
 /** Outlet mode=stateless: SO wajib (pola SO/…). Tidak ada fallback teks palsu. */
 const resolveNavSalesOrderNoForPrint = (
@@ -207,13 +206,13 @@ export const printToThermalPrinterCetakBillCustomer = async ({
       return `${left}${middle}${right}`;
     };
 
-    // Iterasi setiap item dengan detail terkait (diskon, promo, voucher)
+    // Iterasi setiap item — harga baris = harga di aplikasi (sudah termasuk PPN)
     for (const item of currentBill) {
       // Format main item line
       const left = item?.description;
       const middle = `${item?.quantity}x`;
       const unitIncl = Number(item?.totalRp) / (Number(item?.quantity) || 1);
-      const right = formatCurrency(indonesianTaxation.getZeroTax(unitIncl));
+      const right = formatCurrency(unitIncl);
       printer.println(formatColumns(left, middle, right));
 
       // Handle discounts
@@ -222,9 +221,7 @@ export const printToThermalPrinterCetakBillCustomer = async ({
       if (relatedDiskons.length) {
         for (const diskon of relatedDiskons) {
           const potongan = diskon?.diskonInfo.RpPotonganHarga
-            ? formatCurrency(
-                indonesianTaxation.getZeroTax(diskon.diskonInfo.RpPotonganHarga),
-              )
+            ? formatCurrency(Number(diskon.diskonInfo.RpPotonganHarga))
             : `${diskon.voucherInfo.potongan.$numberDecimal * 100}%`;
           printer.println(formatColumns("    Potongan", "", potongan));
         }
@@ -257,19 +254,17 @@ export const printToThermalPrinterCetakBillCustomer = async ({
           printer.println(formatColumns("    Berlaku hingga", "", tanggal));
         }
       }
-
+      
       printer.newLine(); // Space between items
     }
 
-    // Footer: Subtotal (DPP) + PPN + Total (inclusive, setelah diskon)
+    // Footer: Total inclusive saja (harga baris & potongan sudah termasuk PPN)
     printer.alignCenter();
     printer.println("-".repeat(maxLength));
     printer.alignLeft();
-    const amounts = indonesianTaxation.buildReceiptAmounts(total);
-    printer.leftRight("Subtotal", formatCurrency(amounts.subtotalExclTax));
-    printer.leftRight("PPN 11%", formatCurrency(amounts.tax));
-    printer.leftRight("Total", formatCurrency(amounts.total));
+    printer.leftRight("Total", formatCurrency(Number(total) || 0));
     printer.alignCenter();
+    printer.println("Harga termasuk PPN 11%");
     printer.newLine();
     printer.println("-".repeat(maxLength));
     printer.println("Silahkan membayar di kasir!");
@@ -434,13 +429,13 @@ export const printToThermalPrinterCetakKwitansi = async ({
       return `${left}${middle}${right}`;
     };
 
-    // Iterasi setiap item dengan detail terkait (diskon, promo, voucher)
+    // Iterasi setiap item — harga baris = harga di aplikasi (sudah termasuk PPN)
     for (const item of currentBill) {
       // Format main item line
       const left = item.description;
       const middle = `${item.quantity}x`;
       const unitIncl = Number(item?.totalRp) / (Number(item?.quantity) || 1);
-      const right = formatCurrency(indonesianTaxation.getZeroTax(unitIncl));
+      const right = formatCurrency(unitIncl);
       printer.println(formatColumns(left, middle, right));
 
       // Handle discounts
@@ -449,9 +444,7 @@ export const printToThermalPrinterCetakKwitansi = async ({
       if (relatedDiskons.length) {
         for (const diskon of relatedDiskons) {
           const potongan = diskon?.diskonInfo.RpPotonganHarga
-            ? formatCurrency(
-                indonesianTaxation.getZeroTax(diskon.diskonInfo.RpPotonganHarga),
-              )
+            ? formatCurrency(Number(diskon.diskonInfo.RpPotonganHarga))
             : `${diskon.voucherInfo.potongan.$numberDecimal * 100}%`;
           printer.println(formatColumns("    Potongan", "", potongan));
         }
@@ -488,20 +481,41 @@ export const printToThermalPrinterCetakKwitansi = async ({
       printer.newLine(); // Space between items
     }
 
-    // Footer: Subtotal (DPP) + PPN + Total (inclusive, setelah diskon)
+    // Footer: Total inclusive saja (harga baris & potongan sudah termasuk PPN)
     printer.alignCenter();
     printer.println("-".repeat(maxLength));
     printer.alignLeft();
-    const amounts = indonesianTaxation.buildReceiptAmounts(total);
-    printer.leftRight("Subtotal", formatCurrency(amounts.subtotalExclTax));
-    printer.leftRight("PPN 11%", formatCurrency(amounts.tax));
-    printer.leftRight("Total", formatCurrency(amounts.total));
+    printer.leftRight("Total", formatCurrency(Number(total) || 0));
     printer.alignCenter();
+    printer.println("Harga termasuk PPN 11%");
     printer.newLine();
     printer.println("-".repeat(maxLength));
     printer.println("Silahkan membayar di kasir!");
     printer.println("Terimakasih atas pembelian!");
     printer.println("-".repeat(maxLength));
+
+    // Barcode 1D (CODE128) nomor SI / sales invoice
+    const siForBarcode = String(siNumber || "").trim();
+    if (siForBarcode && siForBarcode !== "-") {
+      printer.println("SI");
+      try {
+        // Epson: width 2–6, hriPos 0–3 (2 = teks di bawah). Star pakai width string.
+        printer.code128(siForBarcode, {
+          width: 2,
+          height: 80,
+          hriPos: 2,
+          text: 2,
+        });
+      } catch (barcodeErr) {
+        console.warn(
+          "[printKwitansi] code128 SI gagal, fallback teks:",
+          barcodeErr?.message || barcodeErr,
+        );
+        printer.println(siForBarcode);
+      }
+      printer.println("-".repeat(maxLength));
+    }
+
     printer.println("url: jualelektronik.com");
     printer.println("ig: jualelektronik");
     printer.println("-".repeat(maxLength));

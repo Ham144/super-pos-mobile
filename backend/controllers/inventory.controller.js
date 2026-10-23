@@ -647,7 +647,7 @@ export const getInventoryById = async (req, res) => {
 
 // mobile: halaman inventory dari InventoryRefrensi (sumber katalog).
 // offline: dump ke AsyncStorage (Mongo qty) — JANGAN enrich SOAP di sini saat dump penuh.
-// stateless: fetch partial/live per page + overlay qty NAV.
+// stateless: 1 halaman Mongo + overlay qty NAV (jangan scan/filter qty0 — mahal & page bisa kosong).
 export const getAllinventoriesMobile = async (req, res) => {
   const {
     startDate,
@@ -656,7 +656,6 @@ export const getAllinventoriesMobile = async (req, res) => {
     limit = 50,
     searchKey,
   } = req.query;
-
 
   const outletId = req.userDB.currentOutlet;
   const myOutlet = await Outlet.findById(outletId).select("mode").lean();
@@ -698,8 +697,8 @@ export const getAllinventoriesMobile = async (req, res) => {
   let stockSource = "local";
   let navError = null;
 
-  // Hanya live page stateless — offline dump tetap Mongo quantity.
-  // Ambil stok NAV satu SKU per request untuk halaman yang terlihat.
+  // Stateless: overlay NAV untuk halaman ini saja (max `limit` SKU).
+  // Qty 0 tetap dikirim — UI mobile sudah "Stok habis" + disable add.
   if (isStateless && data.length) {
     const enriched = await enrichInventoriesWithNavStock(outletId, data, {
       operationKey: NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
@@ -707,8 +706,6 @@ export const getAllinventoriesMobile = async (req, res) => {
     data = enriched.inventories;
     stockSource = enriched.stockSource;
     navError = enriched.navError;
-    // Endpoint mobile: jangan kirim SKU yang qty NAV-nya 0
-    data = data.filter((item) => Number(item.quantity) > 0);
   }
 
   return res.json({

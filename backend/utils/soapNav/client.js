@@ -13,7 +13,7 @@ import {
   parseInventoryPerLocationList,
 } from "./callSoap.js";
 
-const normalizeSkuKey = (sku) => String(sku ?? "").trim().toUpperCase();
+export const normalizeSkuKey = (sku) => String(sku ?? "").trim().toUpperCase();
 const normalizeLocationKey = (code) => String(code ?? "").trim().toUpperCase();
 
 const operationNeedsLocationCode = (operationKey) =>
