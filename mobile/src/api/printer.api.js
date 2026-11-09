@@ -4,6 +4,7 @@ import { environment, getBaseUrl, getMobileAuthHeaders } from "../constant";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import TcpSocket from "react-native-tcp-socket";
 import printerFormatter from "../utils/printerFormatter";
+import { pickNavSalesInvoiceNo } from "../utils/navSalesInvoiceNo";
 import { formatCurrency } from "../utils/FormatCurrency.js";
 import exactTimeFormatterReadable from "../utils/exactTimeFormatterReadable.js";
 
@@ -565,22 +566,27 @@ export const printTest = async (config) => {
       throw new Error("terjadi kesalahan mencetak customer bill");
     }
 
+    const siNumberResolved = pickNavSalesInvoiceNo(
+      navSalesInvoiceNo,
+      navInvoiceReturnValue,
+    );
+    if (outlet?.mode === "stateless" && !siNumberResolved) {
+      const err = new Error(
+        "No. Sales Invoice NAV kosong atau bukan SI/… — kwitansi tidak dicetak. Pembayaran belum selesai.",
+      );
+      err.code = "NAV_SI_MISSING";
+      throw err;
+    }
+
     if (!(await isPrintKwitansiEnabled())) {
       console.log("[printCetakKwitansi] cetak bukti pembayaran dimatikan, skip");
       return true;
     }
 
-    // Stateless: SO wajib untuk kwitansi unpaid. Setelah lunas (ada bukti bayar/SI),
-    // boleh cetak dengan placeholder — NAV ship bisa telat/gagal sementara.
     if (outlet?.mode === "stateless") {
       const so = String(navSalesOrderNo || "").trim();
       const hasValidSo = Boolean(so && /^SO\//i.test(so));
-      const paidEvidence = Boolean(
-        navSalesInvoiceNo ||
-          String(nomorTransaksi || "").trim() ||
-          String(navInvoiceReturnValue || "").trim(),
-      );
-      if (!hasValidSo && !paidEvidence) {
+      if (!hasValidSo) {
         const err = new Error(
           `navSalesOrderNo kosong / tidak valid ("${so || "(kosong)"}") — cetak gagal. Cetak bill (ship) ulang dulu.`,
         );
@@ -627,12 +633,7 @@ export const printTest = async (config) => {
           : outlet?.mode === "stateless"
             ? soRaw || "AWAITING NAV"
             : soRaw || "-";
-      const siNumber =
-        navSalesInvoiceNo ||
-        (navInvoiceReturnValue
-          ? String(navInvoiceReturnValue).split(";")[0].trim()
-          : "") ||
-        "-";
+      const siNumber = siNumberResolved || "-";
       let infoBill = "";
       // Kode Invoice / SO (input WsPostInvoiceSO) / SI (return_value post) — selalu dicetak
       infoBill +=

@@ -190,6 +190,8 @@ const invoiceSchema = new mongoose.Schema(
     navInvoicedAt: Date,
     navInvoicingAt: Date, // lock WsPostInvoiceSO (webhook vs polling)
     navInvoiceReturnValue: String,
+    navCashRcptAt: Date,
+    navCashRcptReturnValue: String,
     navUndoAt: Date,
     navVoidAt: Date,
   },

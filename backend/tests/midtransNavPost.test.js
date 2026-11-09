@@ -45,10 +45,17 @@ const createDeps = (initialInvoice) => {
       soapCalls.push({ operationKey, payload });
       await new Promise((r) => setTimeout(r, 10));
       if (operationKey === NAV_SOAP_OPERATIONS.SALES_ORDER_AUTO_POSTING_SHIP) {
-        const docNo = payload?.header?.documentNo || "DOC-1";
         return { parsed: { returnValue: `SO/RTL-1;SS/RTL-1` } };
       }
-      return { parsed: { returnValue: `SI/RTL-1;${payload.docNo}` } };
+      if (operationKey === NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO) {
+        return { parsed: { returnValue: `SI/RTL-1;${payload.docNo}` } };
+      }
+      if (operationKey === NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL) {
+        return {
+          parsed: { returnValue: `CRJ/${payload.invoiceNo || "OK"}` },
+        };
+      }
+      throw new Error(`Unexpected SOAP op in test: ${operationKey}`);
     },
   };
 };
@@ -58,6 +65,7 @@ const paidStatelessInvoice = () => ({
   kodeInvoice: "LOKSR120001",
   outlet: OUTLET_ID,
   done: true,
+  total: 10000,
   paymentMethod: "Midtrans",
   nomorTransaksi: "midtrans-trx-1",
   navDocumentNo: "LOC-01-ksr-260925120001",
@@ -78,12 +86,21 @@ test("Midtrans PAID sudah ship → WsPostInvoiceSO sekali, simpan SI", async () 
 
   assert.equal(result.posted, true);
   assert.equal(result.invoice.navSalesInvoiceNo, "SI/RTL-1");
-  assert.equal(deps.soapCalls.length, 1);
+  assert.ok(result.invoice.navCashRcptAt);
+  assert.equal(deps.soapCalls.length, 2);
   assert.equal(
     deps.soapCalls[0].operationKey,
     NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO,
   );
   assert.equal(deps.soapCalls[0].payload.docNo, "SO/RTL-1");
+  assert.equal(
+    deps.soapCalls[1].operationKey,
+    NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
+  );
+  assert.equal(deps.soapCalls[1].payload.invoiceNo, "SI/RTL-1");
+  assert.equal(deps.soapCalls[1].payload.documentNo, "SO/RTL-1");
+  assert.equal(deps.soapCalls[1].payload.batchName, "APPCSI");
+  assert.equal(deps.soapCalls[1].payload.balAccountNo, "Midtrans");
 });
 
 test("Notification Midtrans berulang tidak post dobel", async () => {
@@ -101,7 +118,7 @@ test("Notification Midtrans berulang tidak post dobel", async () => {
 
   assert.equal(second.posted, false);
   assert.equal(second.skipped, "already_posted");
-  assert.equal(deps.soapCalls.length, 1);
+  assert.equal(deps.soapCalls.length, 2);
 });
 
 test("Webhook + polling mobile bersamaan → hanya satu WsPostInvoiceSO", async () => {
@@ -118,7 +135,10 @@ test("Webhook + polling mobile bersamaan → hanya satu WsPostInvoiceSO", async 
       .catch((err) => ({ error: err })),
   ]);
 
-  assert.equal(deps.soapCalls.length, 1);
+  const postCalls = deps.soapCalls.filter(
+    (c) => c.operationKey === NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO,
+  );
+  assert.equal(postCalls.length, 1);
   assert.ok(a.posted || b.action === "paid");
 });
 
@@ -135,7 +155,7 @@ test("Midtrans PAID belum ship → SalesOrderAutoPostingShip lalu WsPostInvoiceS
 
   assert.equal(result.posted, true);
   assert.equal(result.shipped, true);
-  assert.equal(deps.soapCalls.length, 2);
+  assert.equal(deps.soapCalls.length, 3);
   assert.equal(
     deps.soapCalls[0].operationKey,
     NAV_SOAP_OPERATIONS.SALES_ORDER_AUTO_POSTING_SHIP,
@@ -197,6 +217,12 @@ test("Cetak Bill Midtrans langsung ship (SO wajib di struk, tanpa PENDING PAYMEN
       (c) => c.operationKey === NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO,
     ),
   );
+  assert.ok(
+    deps.soapCalls.some(
+      (c) => c.operationKey === NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
+    ),
+  );
+  assert.ok(afterPay.invoice.navCashRcptAt);
 });
 
 test("NAV gagal → error dikembalikan (webhook balas 500 → Midtrans retry)", async () => {

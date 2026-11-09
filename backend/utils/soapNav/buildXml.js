@@ -2,6 +2,7 @@ import {
   NAV_CODEUNIT_NS,
   NAV_XMLPORTS,
   NAV_SOAP_OPERATIONS,
+  NAV_CASH_RCPT_FIXED,
   requireSoapDefault,
 } from "./constants.js";
 import { lineDiscountAmount as lineDiscountAmountOf } from "../statelessBill/discountGate.js";
@@ -135,6 +136,130 @@ export const buildWsPostInvoiceSOXml = ({ docNo }) => {
   return wrapEnvelope(body);
 };
 
+/**
+ * Tanggal untuk SOAP NAV (OrderDate, PostingDate, …): DD-MM-YYYY.
+ * Pakai tanggal lokal — jangan toISOString (UTC bisa geser hari di WIB).
+ * Kontrak PaymentJournal / regional NAV ID = DD-MM-YYYY (bukan ISO).
+ */
+export const formatNavSoapDate = (date) => {
+  const d = date instanceof Date ? date : new Date(date || Date.now());
+  if (Number.isNaN(d.getTime())) {
+    return formatNavSoapDate(new Date());
+  }
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  return `${dd}-${mm}-${yyyy}`;
+};
+
+/** @deprecated alias — pakai formatNavSoapDate */
+export const formatNavCashRcptPostingDate = formatNavSoapDate;
+
+/**
+ * BalAccountNo PaymentJournal:
+ * - Midtrans → "Midtrans"
+ * - selain itu → nama metode pembayaran custom (Cash, Transfer, …)
+ */
+export const resolveCashRcptBalAccountNo = (
+  paymentMethod,
+  { isMidtrans } = {},
+) => {
+  const method = String(paymentMethod || "").trim();
+  if (isMidtrans === true || /midtrans/i.test(method)) {
+    return NAV_CASH_RCPT_FIXED.balAccountMidtrans;
+  }
+  if (!method) {
+    throw new Error(
+      "paymentMethod wajib untuk BalAccountNo CreateCashRcptJournal",
+    );
+  }
+  return method;
+};
+
+/**
+ * Setelah WsPostInvoiceSO: CreateCashRcptJournal (PaymentJournal x50035).
+ * BatchName tetap APPCSI; BalAccountNo dari metode bayar.
+ */
+export const buildCreateCashRcptJournalXml = ({
+  batchName = NAV_CASH_RCPT_FIXED.batchName,
+  postingDate,
+  documentNo,
+  customerNo,
+  customerName = "",
+  invoiceNo,
+  invoiceAmount,
+  balAccountNo,
+}) => {
+  const body = [
+    `<CreateCashRcptJournal xmlns="${NAV_CODEUNIT_NS}">`,
+    "<xML_CashRcpt>",
+    `<PaymentJournal xmlns="${NAV_XMLPORTS.paymentJournal}">`,
+    xmlField("BatchName", batchName),
+    xmlField("PostingDate", postingDate),
+    xmlField("DocumentNo", documentNo),
+    xmlField("CustomerNo", customerNo),
+    xmlField("CustomerName", customerName),
+    xmlField("InvoiceNo", invoiceNo),
+    xmlField("InvoiceAmount", invoiceAmount),
+    xmlField("BalAccountNo", balAccountNo),
+    "</PaymentJournal>",
+    "</xML_CashRcpt>",
+    "</CreateCashRcptJournal>",
+  ].join("");
+
+  return wrapEnvelope(body);
+};
+
+export const mapInvoiceToCashRcptPayload = (
+  invoice,
+  {
+    salesInvoiceNo,
+    tanggalBayar,
+    soapDefaults = {},
+    paymentMethod,
+    isMidtrans,
+  } = {},
+) => {
+  const customerNo = requireSoapDefault(
+    soapDefaults.sellToCustNo,
+    "sellToCustNo",
+  );
+  const customerName =
+    soapDefaults.sellToCustName ||
+    invoice?.customer?.name ||
+    invoice?.customerName ||
+    "";
+  const invoiceNo = String(
+    salesInvoiceNo || invoice?.navSalesInvoiceNo || "",
+  ).trim();
+  const documentNo = String(invoice?.navSalesOrderNo || "").trim();
+  const amount = Number(invoice?.total);
+  const method =
+    paymentMethod || invoice?.paymentMethod || "";
+  if (!invoiceNo) {
+    throw new Error("InvoiceNo (SI) wajib untuk CreateCashRcptJournal");
+  }
+  if (!documentNo) {
+    throw new Error("DocumentNo (SO) wajib untuk CreateCashRcptJournal");
+  }
+  if (!Number.isFinite(amount)) {
+    throw new Error("InvoiceAmount (total) wajib untuk CreateCashRcptJournal");
+  }
+
+  return {
+    batchName: NAV_CASH_RCPT_FIXED.batchName,
+    postingDate: formatNavSoapDate(
+      tanggalBayar || invoice?.tanggalBayar || new Date(),
+    ),
+    documentNo,
+    customerNo,
+    customerName,
+    invoiceNo,
+    invoiceAmount: Math.round(amount),
+    balAccountNo: resolveCashRcptBalAccountNo(method, { isMidtrans }),
+  };
+};
+
 export const buildGetInventoryByLocationMultipleXml = ({
   items = [],
   locationCode,
@@ -191,6 +316,8 @@ const buildSoapXmlByOperation = (operationKey, payload) => {
       return buildWsUndoShipmentXml(payload);
     case NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO:
       return buildWsPostInvoiceSOXml(payload);
+    case NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL:
+      return buildCreateCashRcptJournalXml(payload);
     case NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION:
     case NAV_SOAP_OPERATIONS.GET_INVENTORY_BY_LOCATION:
       return buildGetInventoryByLocationXml({
@@ -321,7 +448,7 @@ export const mapInvoiceToSalesOrderPayload = (
       sellToCustNo,
       shiptToCode: "",
       orderDate: invoice.createdAt
-        ? new Date(invoice.createdAt).toISOString().slice(0, 10)
+        ? formatNavSoapDate(invoice.createdAt)
         : "",
       locationCode: resolvedLocationCode,
       dim1: "",

@@ -9,6 +9,7 @@ export const NAV_SOAP_OPERATIONS = [
   "GetSalesShipmentLines",
   "WsUndoShipment",
   "WsPostInvoiceSO",
+  "CreateCashRcptJournal",
 ];
 
 const operationSchema = new mongoose.Schema(

@@ -19,6 +19,7 @@ import {
   billBelongsToOutlet,
   getOutletDefaultCustomer,
 } from "../utils/reconcileOutletSession";
+import { pickNavSalesInvoiceNo } from "../utils/navSalesInvoiceNo";
 
 /** Pastikan customer bill pakai defaultSellToCustName outlet (seed/CRUD), bukan kosong. */
 const resolveCustomerWithOutletDefault = async ({
@@ -347,7 +348,7 @@ export const useBillOperations = ({
       // Stateless: backend post WsPostInvoiceSO saat Midtrans PAID; kalau belum (NAV gagal /
       // webhook telat) coba lagi lewat bayarStateless — idempoten, tidak post dobel.
       if (outlet?.mode === "stateless") {
-        let siNo = settlement?.navSalesInvoiceNo || null;
+        let siNo = pickNavSalesInvoiceNo(settlement?.navSalesInvoiceNo);
         if (!siNo) {
           try {
             const bayarResult = await bayarStateless({
@@ -357,26 +358,35 @@ export const useBillOperations = ({
               tanggalBayar: paidAt,
               outletId: outlet?._id || null,
             });
-            siNo =
-              bayarResult?.invoice?.navSalesInvoiceNo ||
-              bayarResult?.soap?.salesInvoiceNo ||
-              null;
-          } catch (navErr) {
-            ToastAndroid?.show(
-              `Lunas di Midtrans, tapi invoice NAV belum terposting: ${
-                navErr?.response?.data?.message || navErr?.message || "error"
-              }. Server akan mencoba lagi.`,
-              ToastAndroid.LONG,
+            siNo = pickNavSalesInvoiceNo(
+              bayarResult?.invoice?.navSalesInvoiceNo,
+              bayarResult?.soap?.salesInvoiceNo,
+              bayarResult?.soap?.returnValue,
+              bayarResult?.invoice?.navInvoiceReturnValue,
             );
+          } catch (navErr) {
+            midtransFlowHandledRef.current = false;
+            Alert.alert(
+              "Pembayaran belum selesai",
+              `Midtrans mungkin sudah menerima dana, tetapi Sales Invoice NAV gagal: ${
+                navErr?.response?.data?.message || navErr?.message || "error"
+              }. Bill tidak ditandai lunas.`,
+            );
+            return;
           }
         }
-        if (siNo) {
-          useCurrentBill.getState().setNavSalesInvoiceNo(siNo);
+        if (!siNo) {
+          midtransFlowHandledRef.current = false;
+          Alert.alert(
+            "Pembayaran belum selesai",
+            "NAV tidak mengembalikan No. Sales Invoice (SI/…). Bill tidak ditandai lunas.",
+          );
+          return;
         }
+        useCurrentBill.getState().setNavSalesInvoiceNo(siNo);
       }
 
-      // Backend sudah done=true via webhook/status — sync lokal dulu
-      // supaya pencil mati & Cetak Helper aktif meski printer gagal.
+      // SI NAV sudah ada (stateless) atau mode offline — baru tandai lunas lokal.
       await markBillAsPaidLocally({ paymentReference, paidAt });
 
       ToastAndroid?.show("Pembayaran berhasil — bill lunas", ToastAndroid.SHORT);
@@ -1193,6 +1203,17 @@ export const useBillOperations = ({
     tanggalBayarOverride,
     nomorTransaksiOverride,
   } = {}) => {
+    if (outlet?.mode === "stateless") {
+      const si = pickNavSalesInvoiceNo(
+        useCurrentBill.getState().navSalesInvoiceNo,
+      );
+      if (!si) {
+        throw new Error(
+          "Tidak bisa menyelesaikan transaksi stateless tanpa No. Sales Invoice NAV (SI/…).",
+        );
+      }
+    }
+
     if (outlet?.mode !== "stateless") {
       const updateResult = await updateInventoryAndStats();
       if (!updateResult) {
@@ -1363,24 +1384,31 @@ export const useBillOperations = ({
           setLoadingPrinting(true);
 
           const livePaid = useCurrentBill.getState();
-          // Midtrans complete sudah mark lunas (+ sering sudah bayarStateless).
-          // Jangan pakai closure `done` (masih false) → dobel post / error palsu.
+          // Stateless: lunas hanya jika ada SI NAV (SI/…). Referensi Midtrans / done lokal bukan SI.
+          const existingSi =
+            outlet?.mode === "stateless"
+              ? pickNavSalesInvoiceNo(
+                  livePaid.navSalesInvoiceNo,
+                  bill.navSalesInvoiceNo,
+                )
+              : livePaid.navSalesInvoiceNo || null;
           const alreadyPaid =
-            Boolean(done) ||
-            Boolean(paymentReference) ||
-            Boolean(livePaid.done) ||
-            Boolean(livePaid.navSalesInvoiceNo);
+            outlet?.mode === "stateless"
+              ? Boolean(existingSi)
+              : Boolean(done) ||
+                Boolean(paymentReference) ||
+                Boolean(livePaid.done) ||
+                Boolean(livePaid.navSalesInvoiceNo);
 
           // Sync SO/SI terbaru ke objek bill untuk struk
           bill.navSalesOrderNo =
             livePaid.navSalesOrderNo || bill.navSalesOrderNo || null;
-          bill.navSalesInvoiceNo =
-            livePaid.navSalesInvoiceNo || bill.navSalesInvoiceNo || null;
+          bill.navSalesInvoiceNo = existingSi || bill.navSalesInvoiceNo || null;
           if (paymentReference) {
             bill.nomorTransaksi = paymentReference;
           }
 
-          // Stateless: post invoice NAV hanya jika belum lunas
+          // Stateless: post invoice NAV selama SI valid belum ada
           if (outlet?.mode === "stateless" && !alreadyPaid) {
             try {
               const bayarResult = await bayarStateless({
@@ -1390,12 +1418,12 @@ export const useBillOperations = ({
                 tanggalBayar: tanggalBayar || new Date().toISOString(),
                 outletId: outlet?._id || null,
               });
-              const siNo =
-                bayarResult?.invoice?.navSalesInvoiceNo ||
-                bayarResult?.soap?.salesInvoiceNo ||
-                (bayarResult?.soap?.returnValue
-                  ? String(bayarResult.soap.returnValue).split(";")[0].trim()
-                  : null);
+              const siNo = pickNavSalesInvoiceNo(
+                bayarResult?.invoice?.navSalesInvoiceNo,
+                bayarResult?.soap?.salesInvoiceNo,
+                bayarResult?.soap?.returnValue,
+                bayarResult?.invoice?.navInvoiceReturnValue,
+              );
               const soNo =
                 bayarResult?.invoice?.navSalesOrderNo ||
                 bayarResult?.soap?.documentNo ||
@@ -1405,10 +1433,16 @@ export const useBillOperations = ({
                 useCurrentBill.getState().setNavSalesOrderNo(soNo);
                 bill.navSalesOrderNo = soNo;
               }
-              if (siNo) {
-                useCurrentBill.getState().setNavSalesInvoiceNo(siNo);
-                bill.navSalesInvoiceNo = siNo;
+              if (!siNo) {
+                Alert.alert(
+                  "Pembayaran gagal",
+                  "NAV tidak mengembalikan No. Sales Invoice (SI/…). Bill tidak ditandai lunas dan kwitansi tidak dicetak.",
+                );
+                setLoadingPrinting(false);
+                return;
               }
+              useCurrentBill.getState().setNavSalesInvoiceNo(siNo);
+              bill.navSalesInvoiceNo = siNo;
               if (bayarResult?.soap?.returnValue || bayarResult?.invoice?.navInvoiceReturnValue) {
                 bill.navInvoiceReturnValue =
                   bayarResult?.invoice?.navInvoiceReturnValue ||
@@ -1482,7 +1516,18 @@ export const useBillOperations = ({
             error?.response?.data?.message ||
             error?.message ||
             "printer/error";
-          const liveDone = useCurrentBill.getState().done;
+          const liveState = useCurrentBill.getState();
+          const liveDone = liveState.done;
+          const hasValidSi =
+            outlet?.mode !== "stateless" ||
+            Boolean(pickNavSalesInvoiceNo(liveState.navSalesInvoiceNo, bill?.navSalesInvoiceNo));
+          if (outlet?.mode === "stateless" && !hasValidSi) {
+            Alert.alert(
+              "Pembayaran gagal",
+              `Sales Invoice NAV tidak ada. Bill tidak ditandai lunas. ${printMsg}`,
+            );
+            return;
+          }
           // Reprint (sudah done sebelum tekan tombol): tampilkan error printer asli
           if (done && !paymentReference) {
             console.warn("Cetak ulang kwitansi gagal:", printMsg, error);
@@ -1492,8 +1537,8 @@ export const useBillOperations = ({
             );
             return;
           }
-          // Baru lunas (Midtrans / bayar pertama): gagal printer ≠ gagal bayar
-          if (liveDone || paymentReference) {
+          // Baru lunas dan SI sudah ada: gagal printer ≠ gagal bayar
+          if ((liveDone || paymentReference) && hasValidSi) {
             console.warn("Kwitansi gagal setelah lunas:", printMsg, error);
             ToastAndroid?.show(
               `Pembayaran berhasil. Kwitansi gagal: ${printMsg}`,

@@ -1,3 +1,5 @@
+import { isValidNavSalesInvoiceNo } from "./navSalesInvoiceNo.js";
+
 /**
  * Setelah payment gateway (Midtrans) PAID:
  * 1) SalesOrderAutoPostingShip (jika belum di-ship — alur Midtrans: bayar dulu baru ship)
@@ -32,7 +34,10 @@ export const postNavInvoiceAfterGatewayPaid = async ({ invoice, service }) => {
   if (!invoice) return { posted: false, skipped: "no_invoice" };
   if (!invoice.done) return { posted: false, skipped: "not_paid" };
   if (invoice.isVoid) return { posted: false, skipped: "void" };
-  if (invoice.navInvoicedAt || invoice.navSalesInvoiceNo) {
+  if (
+    isValidNavSalesInvoiceNo(invoice.navSalesInvoiceNo) &&
+    invoice.navCashRcptAt
+  ) {
     return { posted: false, skipped: "already_posted", invoice };
   }
 

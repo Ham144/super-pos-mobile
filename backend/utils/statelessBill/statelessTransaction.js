@@ -5,8 +5,15 @@ import {
   lineNeedsDiscountApproval,
 } from "./discountGate.js";
 import { parseSalesShipmentLines } from "./parseShipmentLines.js";
-import { mapInvoiceToSalesOrderPayload } from "../soapNav/buildXml.js";
+import {
+  mapInvoiceToSalesOrderPayload,
+  mapInvoiceToCashRcptPayload,
+} from "../soapNav/buildXml.js";
 import { NAV_SOAP_OPERATIONS } from "../soapNav/constants.js";
+import {
+  isValidNavSalesInvoiceNo,
+  pickNavSalesInvoiceNo,
+} from "./navSalesInvoiceNo.js";
 
 /**
  * Pure-ish orchestration for outlet.mode === "stateless" bill lifecycle.
@@ -938,16 +945,99 @@ export const createStatelessBillService = ({
       throw err;
     }
 
-    // Idempoten berdasarkan post NAV, bukan `done`: Midtrans bisa set done lebih dulu
-    if (existing.navInvoicedAt || existing.navSalesInvoiceNo) {
+    const bayarAt = tanggalBayar ? new Date(tanggalBayar) : new Date();
+    const hasValidSi = isValidNavSalesInvoiceNo(existing.navSalesInvoiceNo);
+    const hasCashRcpt = Boolean(existing.navCashRcptAt);
+
+    // Idempoten hanya jika SI + cash receipt journal sudah ada.
+    if (hasValidSi && hasCashRcpt) {
       return {
         action: "already_paid",
         invoice: existing,
         soap: null,
       };
     }
+    if (existing.navInvoicedAt && !hasValidSi) {
+      const err = new Error(
+        "Bill pernah ditandai invoiced tetapi No. Sales Invoice NAV tidak valid (bukan SI/…). Jangan anggap lunas.",
+      );
+      err.statusCode = 502;
+      err.code = "NAV_SI_MISSING";
+      throw err;
+    }
 
-    // Webhook Midtrans + polling mobile bisa bersamaan → hanya satu yang boleh post
+    const soapConfig = await findSoapConfig(outletId);
+    const soapDefaults = soapConfig?.defaults || {};
+
+    const postCashRcptJournal = async (invoiceDoc, salesInvoiceNo) => {
+      const methodName =
+        paymentMethod || invoiceDoc?.paymentMethod || "";
+      let isMidtrans = /midtrans/i.test(String(methodName));
+      if (typeof isMidtransPaymentMethod === "function") {
+        try {
+          isMidtrans = Boolean(await isMidtransPaymentMethod(methodName));
+        } catch {
+          // fallback nama metode di atas
+        }
+      }
+      const cashPayload = mapInvoiceToCashRcptPayload(invoiceDoc, {
+        salesInvoiceNo,
+        tanggalBayar: bayarAt,
+        soapDefaults,
+        paymentMethod: methodName,
+        isMidtrans,
+      });
+      const cashResult = await executeNavSoap({
+        outletId,
+        operationKey: NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
+        payload: cashPayload,
+      });
+      return {
+        payload: cashPayload,
+        returnValue: cashResult?.parsed?.returnValue || null,
+      };
+    };
+
+    // SI sudah ada, cash receipt belum → lanjut CreateCashRcptJournal saja
+    if (hasValidSi && !hasCashRcpt) {
+      try {
+        const cash = await postCashRcptJournal(
+          existing,
+          existing.navSalesInvoiceNo,
+        );
+        const saved = await upsertInvoice({
+          ...existing,
+          done: true,
+          isPrintedKwitansi: true,
+          paymentMethod: paymentMethod || existing.paymentMethod,
+          nomorTransaksi: nomorTransaksi || existing.nomorTransaksi,
+          tanggalBayar: bayarAt,
+          navCashRcptAt: new Date(),
+          navCashRcptReturnValue: cash.returnValue,
+          navInvoicingAt: null,
+        });
+        if (typeof notifyPaymentWhatsapp === "function") {
+          await notifyPaymentWhatsapp(saved).catch(() => {});
+        }
+        return {
+          action: "paid",
+          message: "CreateCashRcptJournal berhasil, bill marked done.",
+          invoice: saved,
+          soap: {
+            operationKey: NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
+            documentNo: existing.navSalesOrderNo,
+            salesInvoiceNo: existing.navSalesInvoiceNo,
+            returnValue: cash.returnValue,
+            cashRcpt: cash.payload,
+          },
+        };
+      } catch (error) {
+        error.code = error.code || "NAV_CASH_RCPT_FAILED";
+        throw error;
+      }
+    }
+
+    // Webhook Midtrans + polling mobile bisa bersamaan → hanya satu yang boleh post SI
     if (typeof claimInvoicePosting === "function") {
       const claimed = await claimInvoicePosting(invoiceId);
       if (!claimed) {
@@ -974,9 +1064,7 @@ export const createStatelessBillService = ({
     }
 
     const returnValue = soapResult?.parsed?.returnValue || null;
-    const navSalesInvoiceNo = returnValue
-      ? String(returnValue).split(";")[0].trim() || null
-      : null;
+    const navSalesInvoiceNo = pickNavSalesInvoiceNo(returnValue);
 
     if (!navSalesInvoiceNo) {
       if (typeof releaseInvoicePosting === "function") {
@@ -991,17 +1079,50 @@ export const createStatelessBillService = ({
       throw err;
     }
 
+    // Simpan SI dulu agar retry tidak post SI ulang jika cash receipt gagal
+    existing = await upsertInvoice({
+      ...existing,
+      paymentMethod: paymentMethod || existing.paymentMethod,
+      nomorTransaksi: nomorTransaksi || existing.nomorTransaksi,
+      tanggalBayar: bayarAt,
+      navInvoicedAt: new Date(),
+      navInvoiceReturnValue: returnValue,
+      navSalesInvoiceNo,
+      done: false,
+    });
+
+    let cash;
+    try {
+      cash = await postCashRcptJournal(existing, navSalesInvoiceNo);
+    } catch (error) {
+      if (typeof releaseInvoicePosting === "function") {
+        await releaseInvoicePosting(invoiceId).catch(() => {});
+      }
+      const err = new Error(
+        `WsPostInvoiceSO OK (${navSalesInvoiceNo}), tetapi CreateCashRcptJournal gagal: ${
+          error?.message || error
+        }`,
+      );
+      err.statusCode = 502;
+      err.code = "NAV_CASH_RCPT_FAILED";
+      err.salesInvoiceNo = navSalesInvoiceNo;
+      err.cause = error;
+      throw err;
+    }
+
     const saved = await upsertInvoice({
       ...existing,
       done: true,
       isPrintedKwitansi: true,
       paymentMethod: paymentMethod || existing.paymentMethod,
       nomorTransaksi: nomorTransaksi || existing.nomorTransaksi,
-      tanggalBayar: tanggalBayar ? new Date(tanggalBayar) : new Date(),
-      navInvoicedAt: new Date(),
+      tanggalBayar: bayarAt,
+      navInvoicedAt: existing.navInvoicedAt || new Date(),
       navInvoicingAt: null,
       navInvoiceReturnValue: returnValue,
-      navSalesInvoiceNo: navSalesInvoiceNo || existing.navSalesInvoiceNo || null,
+      navSalesInvoiceNo,
+      navCashRcptAt: new Date(),
+      navCashRcptReturnValue: cash.returnValue,
     });
 
     // WA langsung (best-effort). Inject notifyPaymentWhatsapp untuk test.
@@ -1011,13 +1132,16 @@ export const createStatelessBillService = ({
 
     return {
       action: "paid",
-      message: "WsPostInvoiceSO berhasil, bill marked done.",
+      message:
+        "WsPostInvoiceSO + CreateCashRcptJournal berhasil, bill marked done.",
       invoice: saved,
       soap: {
-        operationKey: NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO,
+        operationKey: NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
         documentNo: existing.navSalesOrderNo || existing.navDocumentNo,
-        returnValue,
+        returnValue: cash.returnValue,
         salesInvoiceNo: navSalesInvoiceNo,
+        invoiceReturnValue: returnValue,
+        cashRcpt: cash.payload,
       },
     };
   };

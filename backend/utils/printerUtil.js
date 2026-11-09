@@ -4,6 +4,7 @@ import {
   CharacterSet,
   BreakLine,
 } from "node-thermal-printer";
+import { pickNavSalesInvoiceNo } from "./statelessBill/navSalesInvoiceNo.js";
 
 /** Outlet mode=stateless: SO wajib (pola SO/…). Tidak ada fallback teks palsu. */
 const resolveNavSalesOrderNoForPrint = (
@@ -318,11 +319,16 @@ export const printToThermalPrinterCetakKwitansi = async ({
     console.log("kode invoice tidak diberikan, sehingga gagal mencetak logo");
     return false;
   }
-  const paidEvidence = Boolean(
-    navSalesInvoiceNo ||
-      String(nomorTransaksi || "").trim() ||
-      String(navInvoiceReturnValue || "").trim(),
-  );
+  const siNumber = pickNavSalesInvoiceNo(navSalesInvoiceNo, navInvoiceReturnValue);
+  if (outletMode === "stateless" && !siNumber) {
+    const err = new Error(
+      "No. Sales Invoice NAV kosong atau bukan SI/… — kwitansi tidak dicetak. Pembayaran belum selesai.",
+    );
+    err.statusCode = 502;
+    err.code = "NAV_SI_MISSING";
+    throw err;
+  }
+  const paidEvidence = Boolean(siNumber);
   const soNumber = resolveNavSalesOrderNoForPrint(navSalesOrderNo, outletMode, {
     allowPaidWithoutSo: true,
     paidEvidence,
@@ -383,12 +389,6 @@ export const printToThermalPrinterCetakKwitansi = async ({
     printer.leftRight("Kode Invoice", kodeInvoice || _id || "-");
     // Selalu tampil: SO = docNo WsPostInvoiceSO; SI = return_value AFTER post
     printer.leftRight("SO", soNumber);
-    const siNumber =
-      navSalesInvoiceNo ||
-      (navInvoiceReturnValue
-        ? String(navInvoiceReturnValue).split(";")[0].trim()
-        : "") ||
-      "-";
     printer.leftRight("SI", siNumber || "-");
     printer.leftRight("Customer Name", customerName || "-");
     printer.leftRight("Kasir", salesPerson || "-");

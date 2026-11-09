@@ -159,6 +159,15 @@ const createMemoryDeps = () => {
         };
       }
 
+      if (operationKey === NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL) {
+        const returnValue = `CRJ/${payload.invoiceNo || "OK"}`;
+        return {
+          operationKey,
+          parsed: { returnValue },
+          response: { body: `<return_value>${returnValue}</return_value>` },
+        };
+      }
+
       throw new Error(`Unexpected SOAP op in test: ${operationKey}`);
     },
     invoices,
@@ -292,11 +301,21 @@ test("E2E happy path: cetak ship → bayar invoice (no discount)", async () => {
   });
   assert.equal(bayar.action, "paid");
   assert.equal(bayar.invoice.done, true);
+  assert.ok(bayar.invoice.navCashRcptAt);
   assert.equal(
     deps.soapCalls[1].operationKey,
     NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO,
   );
   assert.equal(deps.soapCalls[1].payload.docNo, "SO/RTL-TEST-1");
+  assert.equal(
+    deps.soapCalls[2].operationKey,
+    NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
+  );
+  assert.equal(deps.soapCalls[2].payload.documentNo, "SO/RTL-TEST-1");
+  assert.match(String(deps.soapCalls[2].payload.invoiceNo), /^SI\//);
+  assert.equal(deps.soapCalls[2].payload.batchName, "APPCSI");
+  assert.equal(deps.soapCalls[2].payload.balAccountNo, "Cash");
+  assert.equal(deps.soapCalls[2].payload.customerNo, "C0001");
 });
 
 test("E2E discount gate: cetak ships + pending; bayar locked until approved", async () => {
@@ -695,13 +714,18 @@ test("bayar: done=true dari Midtrans tapi belum WsPostInvoiceSO → tetap post, 
   const first = await service.bayar({ outletId: OUTLET_ID, invoiceId: bill._id });
   assert.equal(first.action, "paid");
   assert.match(first.invoice.navSalesInvoiceNo, /^SI\/RTL-TEST-/);
+  assert.ok(first.invoice.navCashRcptAt);
 
   const second = await service.bayar({ outletId: OUTLET_ID, invoiceId: bill._id });
   assert.equal(second.action, "already_paid");
   const posts = deps.soapCalls.filter(
     (c) => c.operationKey === NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO,
   );
+  const cashRcpts = deps.soapCalls.filter(
+    (c) => c.operationKey === NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
+  );
   assert.equal(posts.length, 1);
+  assert.equal(cashRcpts.length, 1);
 });
 
 test("bayar: klaim lock gagal (proses lain sedang post) → 409 tanpa SOAP", async () => {

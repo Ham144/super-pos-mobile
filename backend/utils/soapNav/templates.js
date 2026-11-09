@@ -34,6 +34,14 @@ export const createDefaultNavOperations = () => [
     bodyTemplate: "",
   },
   {
+    key: NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
+    soapAction: defaultSoapAction(
+      NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL,
+    ),
+    enabled: true,
+    bodyTemplate: "",
+  },
+  {
     key: NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,
     soapAction: defaultSoapAction(
       NAV_SOAP_OPERATIONS.GET_INVENTORY_ONLY_BY_LOCATION,

@@ -33,5 +33,8 @@ test("config lama tanpa WsPostInvoiceSO → ditambahkan default", () => {
     { key: NAV_SOAP_OPERATIONS.SALES_ORDER_AUTO_POSTING_SHIP, enabled: true },
   ]);
   assert.ok(ops.some((op) => op.key === NAV_SOAP_OPERATIONS.WS_POST_INVOICE_SO));
+  assert.ok(
+    ops.some((op) => op.key === NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL),
+  );
   assert.equal(new Set(ops.map((op) => op.key)).size, ops.length);
 });
