@@ -22,6 +22,8 @@ const createDeps = (initialInvoice) => {
         noSeries: "SO",
         sellToCustNo: "CASH",
         sellToCustName: "CASH",
+        cashRcptBatchName: "BATCH-TEST",
+        cashRcptBalAccountNo: "BAL-TEST",
       },
     }),
     findInventoriesBySkus: async () => [],
@@ -99,8 +101,8 @@ test("Midtrans PAID sudah ship → WsPostInvoiceSO sekali, simpan SI", async () 
   );
   assert.equal(deps.soapCalls[1].payload.invoiceNo, "SI/RTL-1");
   assert.equal(deps.soapCalls[1].payload.documentNo, "SO/RTL-1");
-  assert.equal(deps.soapCalls[1].payload.batchName, "APPCSI");
-  assert.equal(deps.soapCalls[1].payload.balAccountNo, "Midtrans");
+  assert.equal(deps.soapCalls[1].payload.batchName, "BATCH-TEST");
+  assert.equal(deps.soapCalls[1].payload.balAccountNo, "BAL-TEST");
 });
 
 test("Notification Midtrans berulang tidak post dobel", async () => {

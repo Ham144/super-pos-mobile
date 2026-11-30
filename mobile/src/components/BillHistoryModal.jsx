@@ -234,12 +234,14 @@ const BillHistoryModal = ({
           !bill.isVoid &&
           !bill.isDeleted && // Tambahkan filter untuk isDeleted
           (bill.kodeInvoice?.toLowerCase().includes(searchLower) ||
-            bill._id.toLowerCase().includes(searchLower) ||
+            String(bill?._id || "")
+              .toLowerCase()
+              .includes(searchLower) ||
             (bill.salesPerson &&
               bill.salesPerson.toLowerCase().includes(searchLower)) ||
             (bill.spg &&
               spgList
-                ?.find((spg) => spg?._id === bill?.spg?._id)
+                ?.find((spg) => String(spg?._id) === String(bill?.spg?._id || bill?.spg))
                 ?.name?.toLowerCase()
                 .includes(searchLower)))
         );
@@ -257,7 +259,7 @@ const BillHistoryModal = ({
               bill.salesPerson.toLowerCase().includes(searchLower)) ||
             (bill.spg &&
               spgList
-                ?.find((spg) => spg?._id === bill?.spg?._id)
+                ?.find((spg) => String(spg?._id) === String(bill?.spg?._id || bill?.spg))
                 ?.name?.toLowerCase()
                 .includes(searchLower)))
         );
@@ -617,11 +619,11 @@ const BillHistoryModal = ({
                           }}
                         >
                           <TouchableOpacity
-                            onPress={() => handlePickSavedBill(bill._id)}
+                            onPress={() => handlePickSavedBill(bill)}
+                            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                            accessibilityLabel="Ambil bill"
                           >
-                            <Text style={{ color: "#6D6D6D" }}>
-                              <MousePointer2 color="#6D6D6D" size={30} />
-                            </Text>
+                            <MousePointer2 color="#6D6D6D" size={30} />
                           </TouchableOpacity>
                           <Text>
                             {!bill?.done && (

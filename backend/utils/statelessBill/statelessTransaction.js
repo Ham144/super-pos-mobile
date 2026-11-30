@@ -8,6 +8,7 @@ import { parseSalesShipmentLines } from "./parseShipmentLines.js";
 import {
   mapInvoiceToSalesOrderPayload,
   mapInvoiceToCashRcptPayload,
+  requireCashRcptDefaults,
 } from "../soapNav/buildXml.js";
 import { NAV_SOAP_OPERATIONS } from "../soapNav/constants.js";
 import {
@@ -969,23 +970,23 @@ export const createStatelessBillService = ({
     const soapConfig = await findSoapConfig(outletId);
     const soapDefaults = soapConfig?.defaults || {};
 
+    // Wajib ada sebelum WsPostInvoiceSO: jangan posting SI kalau cash receipt pasti gagal.
+    try {
+      requireCashRcptDefaults(soapDefaults);
+    } catch (cfgErr) {
+      const err = new Error(
+        `Config cash receipt NAV outlet belum lengkap: ${cfgErr.message}. Lengkapi di Edit Outlet → SOAP NAV · Transaksi & Stok.`,
+      );
+      err.statusCode = 400;
+      err.code = "NAV_CASH_RCPT_CONFIG_MISSING";
+      throw err;
+    }
+
     const postCashRcptJournal = async (invoiceDoc, salesInvoiceNo) => {
-      const methodName =
-        paymentMethod || invoiceDoc?.paymentMethod || "";
-      let isMidtrans = /midtrans/i.test(String(methodName));
-      if (typeof isMidtransPaymentMethod === "function") {
-        try {
-          isMidtrans = Boolean(await isMidtransPaymentMethod(methodName));
-        } catch {
-          // fallback nama metode di atas
-        }
-      }
       const cashPayload = mapInvoiceToCashRcptPayload(invoiceDoc, {
         salesInvoiceNo,
         tanggalBayar: bayarAt,
         soapDefaults,
-        paymentMethod: methodName,
-        isMidtrans,
       });
       const cashResult = await executeNavSoap({
         outletId,

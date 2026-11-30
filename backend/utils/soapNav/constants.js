@@ -20,12 +20,6 @@ export const NAV_SOAP_OPERATIONS = {
   GET_STATELESS_INVENTORY: "GetStatelessInventory",
 };
 
-/** BatchName CreateCashRcptJournal tetap. BalAccountNo dari metode bayar. */
-export const NAV_CASH_RCPT_FIXED = {
-  batchName: "APPCSI",
-  balAccountMidtrans: "BCA VA",
-};
-
 export const defaultSoapAction = (operationKey) =>
   `${NAV_CODEUNIT_NS}:${operationKey}`;
 

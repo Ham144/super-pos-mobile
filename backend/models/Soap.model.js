@@ -80,6 +80,15 @@ const soapSchema = new mongoose.Schema(
         type: String,
         default: "",
       },
+      // CreateCashRcptJournal (PaymentJournal x50035) — wajib per outlet, tanpa fallback
+      cashRcptBatchName: {
+        type: String,
+        default: "",
+      },
+      cashRcptBalAccountNo: {
+        type: String,
+        default: "",
+      },
     },
   },
   {

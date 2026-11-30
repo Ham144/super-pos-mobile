@@ -549,54 +549,145 @@ const RegisterInvoice = ({ fullWidth = false }) => {
     }
   };
 
-  const handlePickSavedBill = async (_id) => {
+  const handlePickSavedBill = async (billOrId) => {
     try {
+      const pickId = String(
+        typeof billOrId === "object" && billOrId != null
+          ? billOrId._id
+          : billOrId || "",
+      ).trim();
+      if (!pickId) {
+        ToastAndroid?.show("Bill tidak valid", ToastAndroid.SHORT);
+        return;
+      }
+
       // Ambil status approve terbaru dari server dulu (kalau admin sudah approve di web)
       if (isStateless) {
         try {
-          await syncDiscountApprovalStatus([_id]);
+          await syncDiscountApprovalStatus([pickId]);
         } catch (e) {
           console.warn("sync discount saat pick bill:", e?.message || e);
         }
       }
 
-      const storedBills = await AsyncStorage.getItem("bills");
-      if (storedBills) {
-        const parsedBill = await JSON.parse(storedBills);
-        const index = parsedBill.findIndex((bill) => bill?._id == _id);
-        if (index !== -1) {
-          //jangan lupa konvesi string id spg menjadi obj spg
-          if (typeof parsedBill[index].spg === "string") {
-            const spgData = await AsyncStorage.getItem("spg");
-            const spgDataParsed = JSON.parse(spgData);
-            const spgDataObj = spgDataParsed.find(
-              (spg) => spg._id === parsedBill[index].spg
-            );
-            parsedBill[index].spg = spgDataObj;
-          }
-          setCurrentBill(parsedBill[index]);
-          setDone(parsedBill[index].done === true);
-          setIsShowBillTersimpan(false);
-          if (
-            isStateless &&
-            parsedBill[index].discountApprovalStatus === "approved" &&
-            !parsedBill[index].isPrintedCustomerBilling
-          ) {
-            ToastAndroid?.show(
-              "Diskon sudah approve",
-              ToastAndroid.LONG,
-            );
-          }
-        } else {
-          ToastAndroid?.show("terjadi kesalahan", ToastAndroid.SHORT);
+      let picked =
+        typeof billOrId === "object" && billOrId != null ? { ...billOrId } : null;
+
+      const storedRaw = await AsyncStorage.getItem("bills");
+      let parsedBill = [];
+      try {
+        parsedBill = storedRaw ? JSON.parse(storedRaw) : [];
+        if (!Array.isArray(parsedBill)) parsedBill = [];
+      } catch {
+        parsedBill = [];
+      }
+
+      const index = parsedBill.findIndex(
+        (bill) => String(bill?._id || "") === pickId,
+      );
+      if (index !== -1) {
+        picked = { ...parsedBill[index], ...(picked || {}) };
+      } else if (!picked && isStateless) {
+        // Kolaborasi: bill terlihat dari hydrate state tapi belum di AsyncStorage
+        try {
+          const { hydrateStatelessBillsFromServer } = await import(
+            "../utils/statelessBills"
+          );
+          const refreshed = await hydrateStatelessBillsFromServer({
+            kodeOutlet: outlet?.kodeOutlet,
+            outletId: outlet?._id,
+          });
+          picked =
+            (refreshed || []).find((b) => String(b?._id || "") === pickId) ||
+            null;
+          const raw2 = await AsyncStorage.getItem("bills");
+          parsedBill = raw2 ? JSON.parse(raw2) : [];
+          if (!Array.isArray(parsedBill)) parsedBill = [];
+        } catch (hydrateErr) {
+          console.warn(
+            "hydrate saat take-over gagal:",
+            hydrateErr?.message || hydrateErr,
+          );
         }
+      }
+
+      if (!picked) {
+        ToastAndroid?.show(
+          "Bill tidak ditemukan di perangkat ini (coba refresh history)",
+          ToastAndroid.LONG,
+        );
+        return;
+      }
+
+      // SPG string id → object
+      if (typeof picked.spg === "string") {
+        try {
+          const spgData = await AsyncStorage.getItem("spg");
+          const spgDataParsed = spgData ? JSON.parse(spgData) : [];
+          const spgDataObj = (spgDataParsed || []).find(
+            (spg) => String(spg?._id) === String(picked.spg),
+          );
+          if (spgDataObj) picked.spg = spgDataObj;
+        } catch {
+          /* keep string */
+        }
+      }
+
+      // Customer hanya ObjectId dari Mongo → coba resolve lokal
+      if (picked.customer && typeof picked.customer !== "object") {
+        try {
+          const custRaw = await AsyncStorage.getItem("customer");
+          const custList = custRaw ? JSON.parse(custRaw) : [];
+          const found = (custList || []).find(
+            (c) => String(c?._id) === String(picked.customer),
+          );
+          if (found) picked.customer = found;
+        } catch {
+          /* ignore */
+        }
+      }
+
+      // Take-over kolaborasi: kasir aktif yang memegang bill
+      try {
+        const userRaw = await AsyncStorage.getItem("userInfo");
+        const userInfo = userRaw ? JSON.parse(userRaw) : null;
+        const me = userInfo?.username || userInfo?.name || null;
+        if (me) picked.salesPerson = me;
+      } catch {
+        /* keep original salesPerson */
+      }
+
+      // Persist ownership ke local bills agar tab/device lain konsisten
+      const nextIndex = parsedBill.findIndex(
+        (bill) => String(bill?._id || "") === pickId,
+      );
+      if (nextIndex !== -1) {
+        parsedBill[nextIndex] = { ...parsedBill[nextIndex], ...picked };
       } else {
-        ToastAndroid?.show("Tidak ada bills history", ToastAndroid.SHORT);
+        parsedBill.push(picked);
+      }
+      await AsyncStorage.setItem("bills", JSON.stringify(parsedBill));
+
+      setCurrentBill(picked);
+      setDone(picked.done === true);
+      setIsShowBillTersimpan(false);
+      if (
+        isStateless &&
+        picked.discountApprovalStatus === "approved" &&
+        !picked.isPrintedCustomerBilling
+      ) {
+        ToastAndroid?.show("Diskon sudah approve", ToastAndroid.LONG);
+      } else {
+        ToastAndroid?.show("Bill diambil", ToastAndroid.SHORT);
       }
     } catch (error) {
       console.error(
         "Terjadi kesalahan saat membaca bill dari AsyncStorage:",
-        error
+        error,
+      );
+      ToastAndroid?.show(
+        "Gagal mengambil bill: " + (error?.message || "error"),
+        ToastAndroid.LONG,
       );
     }
   };

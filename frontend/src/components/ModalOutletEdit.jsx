@@ -43,6 +43,8 @@ const EMPTY_SOAP = {
     noSeries: "",
     sellToCustNo: "",
     sellToCustName: "",
+    cashRcptBatchName: "",
+    cashRcptBalAccountNo: "",
   },
 };
 
@@ -141,6 +143,8 @@ export default function ModalOutletEdit({
         noSeries: outlet.defaultNoSeries || "",
         sellToCustNo: outlet.defaultSellToCustNo || "",
         sellToCustName: outlet.defaultSellToCustName || "",
+        cashRcptBatchName: "",
+        cashRcptBalAccountNo: "",
       },
     });
 
@@ -166,6 +170,8 @@ export default function ModalOutletEdit({
               data.defaults?.sellToCustName ||
               outlet.defaultSellToCustName ||
               "",
+            cashRcptBatchName: data.defaults?.cashRcptBatchName || "",
+            cashRcptBalAccountNo: data.defaults?.cashRcptBalAccountNo || "",
           },
         });
         setHasExistingSoapPassword(Boolean(data.hasPassword));
@@ -179,6 +185,8 @@ export default function ModalOutletEdit({
             noSeries: outlet.defaultNoSeries || "",
             sellToCustNo: outlet.defaultSellToCustNo || "",
             sellToCustName: outlet.defaultSellToCustName || "",
+            cashRcptBatchName: "",
+            cashRcptBalAccountNo: "",
           },
         });
         setHasExistingSoapPassword(false);
@@ -340,6 +348,16 @@ export default function ModalOutletEdit({
           );
           return;
         }
+        if (
+          !soapForm.defaults.cashRcptBatchName.trim() ||
+          !soapForm.defaults.cashRcptBalAccountNo.trim()
+        ) {
+          setActiveTab("integrasi");
+          toast.error(
+            "Mode stateless memerlukan Cash Receipt Batch Name dan Balancing Account No.",
+          );
+          return;
+        }
         if (!hasExistingSoapPassword && !soapForm.passwordNTLM) {
           setActiveTab("integrasi");
           toast.error("Password NTLM wajib diisi untuk konfigurasi baru.");
@@ -417,6 +435,8 @@ export default function ModalOutletEdit({
             noSeries: soapForm.defaults.noSeries || "",
             sellToCustNo: soapForm.defaults.sellToCustNo || "",
             sellToCustName: soapForm.defaults.sellToCustName || "",
+            cashRcptBatchName: soapForm.defaults.cashRcptBatchName.trim(),
+            cashRcptBalAccountNo: soapForm.defaults.cashRcptBalAccountNo.trim(),
           },
           ...(soapForm.passwordNTLM
             ? { passwordNTLM: soapForm.passwordNTLM }
@@ -873,6 +893,22 @@ export default function ModalOutletEdit({
                               </Field>
                             </div>
                           </div>
+                        </div>
+
+                        <div>
+                          <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Cash Receipt NAV (CreateCashRcptJournal)</p>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <Field label="Journal Batch Name · wajib">
+                              <input type="text" required placeholder="Nama batch jurnal di NAV" className="input input-bordered w-full bg-white font-mono" value={soapForm.defaults.cashRcptBatchName} onChange={(e) => setSoapForm((p) => ({ ...p, defaults: { ...p.defaults, cashRcptBatchName: e.target.value } }))} />
+                            </Field>
+                            <Field label="Balancing Account No. · wajib">
+                              <input type="text" required placeholder="No. akun lawan di NAV" className="input input-bordered w-full bg-white font-mono" value={soapForm.defaults.cashRcptBalAccountNo} onChange={(e) => setSoapForm((p) => ({ ...p, defaults: { ...p.defaults, cashRcptBalAccountNo: e.target.value } }))} />
+                            </Field>
+                          </div>
+                          <p className="mt-2 flex gap-2 text-xs leading-relaxed text-slate-500">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                            Harus sama persis dengan batch jurnal dan akun di NAV outlet ini. Tidak ada nilai bawaan; jika kosong, pembayaran ditolak sebelum Sales Invoice diposting.
+                          </p>
                         </div>
                       </div>
                     )}

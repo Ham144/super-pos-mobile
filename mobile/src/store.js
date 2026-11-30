@@ -50,6 +50,12 @@ export const useCurrentBill = create((set) => ({
     savedBill
   ) =>
     set((state) => {
+      const customer =
+        savedBill?.customer && typeof savedBill.customer === "object"
+          ? savedBill.customer
+          : null;
+      const numOrDecimal = (v) =>
+        v?.$numberDecimal != null ? Number(v.$numberDecimal) : v;
       return {
         ...state,
         _id: savedBill?._id,
@@ -57,27 +63,30 @@ export const useCurrentBill = create((set) => ({
         navSalesOrderNo: savedBill?.navSalesOrderNo || null,
         navSalesInvoiceNo: savedBill?.navSalesInvoiceNo || null,
         discountApprovalStatus: savedBill?.discountApprovalStatus || "none",
-        currentBill: savedBill?.currentBill,
+        currentBill: savedBill?.currentBill || [],
         catatan: savedBill?.catatan,
         user: savedBill?.user,
         spg: savedBill?.spg,
-        total: savedBill?.total,
-        subTotal: savedBill?.subTotal,
-        diskon: savedBill?.diskon,
-        promo: savedBill?.promo,
-        voucher: savedBill?.voucher,
+        total: numOrDecimal(savedBill?.total),
+        subTotal: numOrDecimal(savedBill?.subTotal),
+        diskon: savedBill?.diskon || [],
+        promo: savedBill?.promo || [],
+        futureVoucher: savedBill?.futureVoucher || savedBill?.voucher || [],
+        implementedVoucher: savedBill?.implementedVoucher || [],
         done: savedBill?.done,
         isPrintedCustomerBilling: savedBill?.isPrintedCustomerBilling,
         isPrintedKwitansi: savedBill?.isPrintedKwitansi,
         paymentMethod: savedBill?.paymentMethod,
-        customerName: savedBill?.customer?.name,
-        customerEmail: savedBill?.customer?.email,
-        customerPhone: savedBill?.customer?.phone,
-        customerJenisKel: savedBill?.jenisKelamin,
-        customerAddress: savedBill?.alamat,
+        customerName: customer?.name || savedBill?.customerName || null,
+        customerEmail: customer?.email || savedBill?.customerEmail || null,
+        customerPhone: customer?.phone || savedBill?.customerPhone || null,
+        customerJenisKel:
+          customer?.jenisKelamin || savedBill?.jenisKelamin || null,
+        customerAddress: customer?.alamat || savedBill?.alamat || null,
         salesPerson: savedBill?.salesPerson,
         tanggalBayar: savedBill?.tanggalBayar,
         nomorTransaksi: savedBill?.nomorTransaksi,
+        isChanged: true,
       };
     }),
   addToCurrentBill: (

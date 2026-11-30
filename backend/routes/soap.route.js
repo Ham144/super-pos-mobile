@@ -69,6 +69,8 @@ router.put("/outlet/:outletId", async (req, res) => {
       noSeries: defaults?.noSeries || noSeries || "",
       sellToCustNo: defaults?.sellToCustNo || "",
       sellToCustName: defaults?.sellToCustName || "",
+      cashRcptBatchName: String(defaults?.cashRcptBatchName || "").trim(),
+      cashRcptBalAccountNo: String(defaults?.cashRcptBalAccountNo || "").trim(),
     };
 
     const updatePayload = {

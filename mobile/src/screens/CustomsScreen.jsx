@@ -4,6 +4,16 @@ import RegisterInvoice from "../components/RegisterInvoice";
 import AddItemLockOverlay from "../components/AddItemLockOverlay";
 import { useCurrentBill } from "../store";
 
+/** NAV ItemNo max 23 — jangan pakai timestamp 13 digit mentah. */
+const NAV_CUSTOM_SKU_MAX = 23;
+const makeCustomSku = () => {
+  const prefix = "C";
+  const unique = `${Date.now().toString(36)}${Math.random()
+    .toString(36)
+    .slice(2, 8)}`.toUpperCase();
+  return `${prefix}${unique}`.slice(0, NAV_CUSTOM_SKU_MAX);
+};
+
 export default function CustomsScreen() {
   // State untuk menyimpan input dan daftar tambahan
   const [inputValue, setInputValue] = useState(0);
@@ -41,8 +51,7 @@ export default function CustomsScreen() {
     if (inputValue == 0) return;
     if (!_id) {
       const bill = {
-        sku:
-          `custom-` + new Date().getTime() + Math.floor(Math.random() * 1000),
+        sku: makeCustomSku(),
         description: "Produk tanpa sku",
         quantity: 1,
         RpHargaDasar: parseFloat(inputValue),
@@ -51,8 +60,7 @@ export default function CustomsScreen() {
       createCurrentBill(bill);
     } else {
       const bill = {
-        sku:
-          `custom-` + new Date().getTime() + Math.floor(Math.random() * 1000),
+        sku: makeCustomSku(),
         description: "Produk tanpa sku",
         quantity: 1, //+1
         RpHargaDasar: inputValue,

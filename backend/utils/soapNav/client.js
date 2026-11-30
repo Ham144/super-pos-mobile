@@ -60,6 +60,17 @@ const assertDefaultsForOperation = (soapConfig, operationKey) => {
     );
     requireSoapDefault(soapConfig.defaults?.sellToCustNo, "sellToCustNo");
   }
+  if (operationKey === NAV_SOAP_OPERATIONS.CREATE_CASH_RCPT_JOURNAL) {
+    requireSoapDefault(soapConfig.defaults?.sellToCustNo, "sellToCustNo");
+    requireSoapDefault(
+      soapConfig.defaults?.cashRcptBatchName,
+      "cashRcptBatchName",
+    );
+    requireSoapDefault(
+      soapConfig.defaults?.cashRcptBalAccountNo,
+      "cashRcptBalAccountNo",
+    );
+  }
 };
 
 export const getSoapConfigByOutlet = async (outletId) => {

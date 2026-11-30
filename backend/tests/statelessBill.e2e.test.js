@@ -57,7 +57,12 @@ const createMemoryDeps = () => {
       endpoint: "http://nav.test/WSNav",
       usernameNTLM: "user",
       passwordNTLM: "pass",
-      defaults: { noSeries: "SO-RTL", sellToCustNo: "C0001" },
+      defaults: {
+        noSeries: "SO-RTL",
+        sellToCustNo: "C0001",
+        cashRcptBatchName: "BATCH-TEST",
+        cashRcptBalAccountNo: "BAL-TEST",
+      },
       operations: Object.values(NAV_SOAP_OPERATIONS).map((key) => ({
         key,
         enabled: true,
@@ -313,9 +318,41 @@ test("E2E happy path: cetak ship → bayar invoice (no discount)", async () => {
   );
   assert.equal(deps.soapCalls[2].payload.documentNo, "SO/RTL-TEST-1");
   assert.match(String(deps.soapCalls[2].payload.invoiceNo), /^SI\//);
-  assert.equal(deps.soapCalls[2].payload.batchName, "APPCSI");
-  assert.equal(deps.soapCalls[2].payload.balAccountNo, "Cash");
+  assert.equal(deps.soapCalls[2].payload.batchName, "BATCH-TEST");
+  assert.equal(deps.soapCalls[2].payload.balAccountNo, "BAL-TEST");
   assert.equal(deps.soapCalls[2].payload.customerNo, "C0001");
+});
+
+test("bayar: config cash receipt outlet kosong → error, WsPostInvoiceSO tidak dipanggil", async () => {
+  const deps = createMemoryDeps();
+  const baseSoapConfig = await deps.findSoapConfig();
+  deps.findSoapConfig = async () => ({
+    ...baseSoapConfig,
+    defaults: {
+      noSeries: "SO-RTL",
+      sellToCustNo: "C0001",
+      cashRcptBatchName: "",
+      cashRcptBalAccountNo: "",
+    },
+  });
+  const service = createStatelessBillService(deps);
+  const bill = baseBill();
+  await service.cetakBill({ outletId: OUTLET_ID, bill });
+  const callsBefore = deps.soapCalls.length;
+
+  await assert.rejects(
+    () =>
+      service.bayar({
+        outletId: OUTLET_ID,
+        invoiceId: bill._id,
+        paymentMethod: "Cash",
+        nomorTransaksi: "TRX-1",
+      }),
+    (err) =>
+      err.code === "NAV_CASH_RCPT_CONFIG_MISSING" &&
+      /cashRcptBatchName/.test(err.message),
+  );
+  assert.equal(deps.soapCalls.length, callsBefore);
 });
 
 test("E2E discount gate: cetak ships + pending; bayar locked until approved", async () => {
