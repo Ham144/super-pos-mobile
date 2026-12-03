@@ -893,7 +893,7 @@ export const createStatelessBillService = ({
           done: false,
         });
         const err = new Error(
-          "Harga di bawah harga web — menunggu approve discount; tidak bisa bayar",
+          "Harga di bawah harga dealer — menunggu approve discount; tidak bisa bayar",
         );
         err.statusCode = 400;
         throw err;

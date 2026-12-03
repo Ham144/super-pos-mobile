@@ -73,7 +73,7 @@ Every outlet is provisioned with an explicit `mode` (see `backend/models/Outlet.
 | Sync engine | `syncronizeOfflineMode` → `/api/v1/sinkronisasi/sync-offline-mode` | Not used — every action hits NAV in real time |
 | Bill endpoints | Local storage + sync mobile route | `/api/v1/stateless/{cetak-bill,edit-lines,bayar,void}` |
 | Post-payment stock deduction | Local `updateInventoryAndStats` | Already reflected via NAV `WsPostInvoiceSO` |
-| Discount below web price | Applied locally | Requires **pending approval** flow before shipment |
+| Discount below dealer price | Applied locally | Requires **pending approval** flow before shipment |
 | Void flow | Local flag + sync | SOAP `GetSalesShipmentLines` → `WsUndoShipment` |
 
 #### Offline mode — battle-tested sync pipeline

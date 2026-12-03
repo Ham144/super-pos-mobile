@@ -19,7 +19,7 @@ const InventoryRefrensiSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Decimal128,
       required: true,
     },
-    RpHargaLowest: {//harga web
+    RpHargaLowest: {//harga dealer (floor / refrensi paling bawah)
       type: mongoose.Schema.Types.Decimal128,
       default: 0,
     },

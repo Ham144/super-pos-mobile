@@ -194,7 +194,7 @@ test("discountGate: effective unit price after Rp potongan", () => {
   assert.equal(effectiveUnitPrice(line, diskon), 85000);
 });
 
-test("discountGate: needs approval when kasir diskon pushes retail below web", () => {
+test("discountGate: needs approval when kasir diskon pushes retail below dealer", () => {
   const bill = {
     currentBill: [
       { sku: "SKU-A", RpHargaDasar: 100000, RpHargaLowest: 120000 },
@@ -209,7 +209,7 @@ test("discountGate: needs approval when kasir diskon pushes retail below web", (
   assert.equal(billNeedsDiscountApproval(bill), true);
 });
 
-test("discountGate: needs approval when priceEdited below web", () => {
+test("discountGate: needs approval when priceEdited below dealer", () => {
   const bill = {
     currentBill: [
       {
@@ -224,7 +224,7 @@ test("discountGate: needs approval when priceEdited below web", () => {
   assert.equal(billNeedsDiscountApproval(bill), true);
 });
 
-test("discountGate: Decimal128-like web price from inventory map", () => {
+test("discountGate: Decimal128-like dealer price from inventory map", () => {
   const bill = {
     currentBill: [
       {
@@ -484,7 +484,7 @@ test("E2E full transaction with optional layers in order", async () => {
   const deps = createMemoryDeps();
   const service = createStatelessBillService(deps);
 
-  // 1) price-edited below web → ship + pending (bayar dikunci)
+  // 1) price-edited below dealer → ship + pending (bayar dikunci)
   const bill = {
     ...baseBill(),
     currentBill: [
@@ -595,7 +595,7 @@ test("E2E full transaction with optional layers in order", async () => {
   assert.equal(voided.undone[0].documentNo, "SS/RTL-TEST-2");
 });
 
-const belowWebBill = (unitPrice = 90000) => ({
+const belowDealerBill = (unitPrice = 90000) => ({
   ...baseBill(),
   currentBill: [
     {
@@ -615,7 +615,7 @@ const belowWebBill = (unitPrice = 90000) => ({
 test("approveDiscount: web admin tanpa outletId → outlet dari invoice", async () => {
   const deps = createMemoryDeps();
   const service = createStatelessBillService(deps);
-  const bill = belowWebBill();
+  const bill = belowDealerBill();
   await service.cetakBill({ outletId: OUTLET_ID, bill });
 
   const { invoice } = await service.approveDiscount({
@@ -640,7 +640,7 @@ test("approveDiscount: tolak kalau invoice tidak pending", async () => {
 test("reject diskon → void + undo NAV; cetak ulang ditolak", async () => {
   const deps = createMemoryDeps();
   const service = createStatelessBillService(deps);
-  const bill = belowWebBill();
+  const bill = belowDealerBill();
   await service.cetakBill({ outletId: OUTLET_ID, bill });
 
   const rejected = await service.approveDiscount({
@@ -669,14 +669,14 @@ test("reject diskon → void + undo NAV; cetak ulang ditolak", async () => {
 test("harga diturunkan setelah approve → butuh approve ulang", async () => {
   const deps = createMemoryDeps();
   const service = createStatelessBillService(deps);
-  const bill = belowWebBill(90000);
+  const bill = belowDealerBill(90000);
   await service.cetakBill({ outletId: OUTLET_ID, bill });
   await service.approveDiscount({ invoiceId: bill._id, approved: true });
   const soapBefore = deps.soapCalls.length;
 
   const lower = await service.cetakBill({
     outletId: OUTLET_ID,
-    bill: belowWebBill(50000),
+    bill: belowDealerBill(50000),
   });
   assert.equal(lower.action, "already_shipped");
   assert.equal(

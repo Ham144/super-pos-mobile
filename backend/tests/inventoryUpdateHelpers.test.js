@@ -35,7 +35,7 @@ test("parseInventoryQuantity accepts integers and rejects bad values", () => {
   assert.equal(parseInventoryQuantity("abc").ok, false);
 });
 
-test("parseInventoryPriceField uses Retail/Web style numbers", () => {
+test("parseInventoryPriceField uses Retail/Dealer style numbers", () => {
   assert.deepEqual(parseInventoryPriceField("101000"), {
     ok: true,
     provided: true,

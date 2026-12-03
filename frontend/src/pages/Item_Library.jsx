@@ -871,7 +871,7 @@ const ItemLibrary = () => {
                         align: "right",
                       },
                       {
-                        label: "Harga Web",
+                        label: "Harga Dealer",
                         field: "RpHargaLowest",
                         sortable: true,
                         align: "right",

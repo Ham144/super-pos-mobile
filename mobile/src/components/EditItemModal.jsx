@@ -114,7 +114,7 @@ export default function EditItemModal({
             </Text>
             {tempEditItem?.RpHargaLowest != null && (
               <Text className="text-[10px] text-gray-500 mb-2 text-center">
-                Harga web: Rp{" "}
+                Harga dealer: Rp{" "}
                 {formatRp(tempEditItem.RpHargaLowest)}
               </Text>
             )}

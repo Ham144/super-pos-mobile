@@ -2,7 +2,7 @@
  * Discount / below-web price approval gate for outlet.mode === "stateless".
  *
  * Rule (todo): if kasir sets a discount (catalog diskon OR manual price edit)
- * and the effective retail unit price is below web price (RpHargaLowest),
+ * and the effective retail unit price is below dealer price (RpHargaLowest),
  * persist the bill as pending approval and do NOT call NAV SOAP.
  */
 

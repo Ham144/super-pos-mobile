@@ -61,8 +61,8 @@ export const ensureInventoryOutletSkuIndex = async () => {
 
 /**
  * External product list item (muara open API):
- * { No, Brand, Description, Description_2, Retail, Web, ... }
- * RpHargaDasar ← Retail, RpHargaLowest ← Web
+ * { No, Brand, Description, Description_2, Retail, Dealer, ... }
+ * RpHargaDasar ← Retail, RpHargaLowest ← Dealer
  */
 export const normalizeExternalProduct = (item) => {
   if (!item || typeof item !== "object") return null;
@@ -79,7 +79,7 @@ export const normalizeExternalProduct = (item) => {
     sku,
     description,
     RpHargaDasar: parseRpHargaDasar(item.Retail ?? item.retail) ?? 0,
-    RpHargaLowest: parseRpHargaDasar(item.Web ?? item.web) ?? 0,
+    RpHargaLowest: parseRpHargaDasar(item.Dealer ?? item.dealer) ?? 0,
     brand: String(item.Brand ?? item.brand ?? "").trim(),
     barcodeItem: "",
   };

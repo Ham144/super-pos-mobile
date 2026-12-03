@@ -578,7 +578,7 @@ const Invoices = () => {
               onClick={() => {
                 if (
                   window.confirm(
-                    `Setujui diskon di bawah harga web untuk ${invoice.kodeInvoice}?`,
+                    `Setujui diskon di bawah harga dealer untuk ${invoice.kodeInvoice}?`,
                   )
                 ) {
                   handleApproveDiscount({

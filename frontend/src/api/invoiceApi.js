@@ -126,7 +126,7 @@ export const voidInvoice = async (invoiceId) => {
   return response.data;
 };
 
-// Stateless: approve / tolak diskon di bawah harga web (bill pending dari kasir)
+// Stateless: approve / tolak diskon di bawah harga dealer (bill pending dari kasir)
 export const approveDiscountStateless = async ({ invoiceId, approved }) => {
   const response = await axios.post(
     `${BASE_URL}/api/v1/stateless/approve-discount`,
